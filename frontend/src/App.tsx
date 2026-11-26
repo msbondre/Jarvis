@@ -1,18 +1,24 @@
 import { useEffect, useState } from "react";
-import { fetchHealth, type Health } from "./api";
+import { fetchHealth, fetchSttStatus, type Health, type SttStatus } from "./api";
+import VoicePanel from "./VoicePanel";
 
 export default function App() {
   const [health, setHealth] = useState<Health | null>(null);
+  const [stt, setStt] = useState<SttStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const load = () =>
+    const load = () => {
       fetchHealth()
         .then((h) => {
           setHealth(h);
           setError(null);
         })
         .catch((e: Error) => setError(e.message));
+      fetchSttStatus()
+        .then(setStt)
+        .catch(() => setStt(null));
+    };
     load();
     const id = setInterval(load, 5000);
     return () => clearInterval(id);
@@ -20,10 +26,24 @@ export default function App() {
 
   const status = error ? "error" : (health?.status ?? "connecting");
 
+  const ollamaText = !health
+    ? ""
+    : !health.ollama.ok
+      ? "not reachable"
+      : health.ollama.model_available === false
+        ? `model ${health.ollama.model} not installed`
+        : `ok – ${health.ollama.model ?? "model"}`;
+
+  const sttText = !stt
+    ? ""
+    : !stt.installed
+      ? "not installed"
+      : `${stt.model} (${stt.device}, ${stt.compute_type})${stt.loaded ? "" : stt.model_downloaded ? " – ready" : " – downloads on first use"}`;
+
   return (
     <main className="app">
       <h1>JARVIS</h1>
-      <p className="tagline">Phase 1 – foundation</p>
+      <p className="tagline">Phase 3 – voice input</p>
 
       <section className="card">
         <div className="row">
@@ -43,16 +63,19 @@ export default function App() {
             </div>
             <div className="row">
               <span>Ollama</span>
-              <span>
-                {health.ollama.ok
-                  ? `ok – ${health.ollama.models.length} model(s)`
-                  : "not reachable"}
-              </span>
+              <span>{ollamaText}</span>
             </div>
-            {health.ollama.ok && <p className="muted">{health.ollama.models.join(", ")}</p>}
+            {stt && (
+              <div className="row">
+                <span>Speech</span>
+                <span>{sttText}</span>
+              </div>
+            )}
           </>
         )}
       </section>
+
+      <VoicePanel />
     </main>
   );
 }

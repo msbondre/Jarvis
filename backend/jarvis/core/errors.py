@@ -21,6 +21,50 @@ class ChatValidationError(JarvisError):
     status_code = 422
 
 
+class AudioError(JarvisError):
+    """The uploaded audio can't be used."""
+
+    code = "invalid_audio"
+    status_code = 400
+
+
+class EmptyAudioError(AudioError):
+    code = "empty_audio"
+    status_code = 400
+
+
+class UnsupportedAudioError(AudioError):
+    code = "unsupported_audio"
+    status_code = 415
+
+
+class AudioTooShortError(AudioError):
+    code = "audio_too_short"
+    status_code = 422
+
+
+class AudioTooLargeError(AudioError):
+    code = "audio_too_large"
+    status_code = 413
+
+
+class AudioTooLongError(AudioError):
+    code = "audio_too_long"
+    status_code = 413
+
+
+class SttUnavailableError(JarvisError):
+    """Speech recognition engine isn't installed or its model can't be loaded."""
+
+    code = "stt_unavailable"
+    status_code = 503
+
+
+class TranscriptionFailedError(JarvisError):
+    code = "transcription_failed"
+    status_code = 500
+
+
 class OllamaError(JarvisError):
     """Base class for problems talking to the local Ollama server."""
 

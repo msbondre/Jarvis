@@ -46,6 +46,22 @@ class Settings(BaseSettings):
     chat_max_messages: int = 40  # max messages (history + new) accepted per request
     chat_max_message_chars: int = 8000  # max length of a single message
 
+    # Speech-to-text (faster-whisper, runs fully on this machine)
+    stt_model: str = "base.en"  # tiny.en (fastest) | base.en | small.en (most accurate, ~3x slower)
+    stt_device: str = "cpu"
+    stt_compute_type: str = "int8"  # int8 is the fastest/lightest option on CPU
+    stt_cpu_threads: int = 4  # 0 = library default
+    stt_language: str = "en"  # "" = auto-detect (needs a multilingual model, e.g. base/small)
+    stt_beam_size: int = 5
+    stt_vad_filter: bool = True  # skip silence; also prevents hallucinated text on quiet audio
+    stt_model_dir: Path = PROJECT_ROOT / "data" / "models" / "whisper"
+    # True = never touch the network (model must already be downloaded)
+    stt_local_files_only: bool = False
+    stt_preload: bool = False  # load the model at startup instead of on first use
+    stt_max_audio_bytes: int = 25_000_000
+    stt_max_audio_seconds: float = 120.0
+    stt_min_audio_seconds: float = 0.3
+
     # Built web UI served by the backend (shared by browser and desktop shell).
     frontend_dist: Path = PROJECT_ROOT / "frontend" / "dist"
     # Extra origins allowed for the Vite dev server.

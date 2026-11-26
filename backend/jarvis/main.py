@@ -1,8 +1,11 @@
 """FastAPI application factory."""
 
+import asyncio
 import logging
 import time
+from collections.abc import Callable
 from contextlib import asynccontextmanager
+from typing import Any
 
 import httpx
 from fastapi import FastAPI, Request
@@ -11,7 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from jarvis import __version__
-from jarvis.api import chat, health
+from jarvis.api import chat, health, stt
 from jarvis.brain.chat import Brain
 from jarvis.core.config import Settings, get_settings
 from jarvis.core.errors import JarvisError
@@ -19,6 +22,7 @@ from jarvis.core.logging import setup_logging
 from jarvis.db.database import init_db
 from jarvis.services.ollama import OllamaService
 from jarvis.services.ollama import make_client as make_ollama_client
+from jarvis.services.stt import SpeechToText
 
 logger = logging.getLogger("jarvis")
 
@@ -26,8 +30,10 @@ logger = logging.getLogger("jarvis")
 def create_app(
     settings: Settings | None = None,
     ollama_transport: httpx.AsyncBaseTransport | None = None,
+    stt_model_factory: Callable[[Settings], Any] | None = None,
 ) -> FastAPI:
-    """`ollama_transport` lets tests substitute a mocked Ollama; production leaves it None."""
+    """The two optional arguments let tests substitute a mocked Ollama / speech model;
+    production leaves them None."""
     settings = settings or get_settings()
     setup_logging(settings)
 
@@ -39,6 +45,9 @@ def create_app(
         app.state.ollama_client = client
         app.state.ollama = OllamaService(client, settings)
         app.state.brain = Brain(app.state.ollama, settings)
+        app.state.stt = SpeechToText(settings, stt_model_factory)
+        if settings.stt_preload:
+            asyncio.create_task(asyncio.to_thread(app.state.stt.warm_up))
         logger.info("%s %s started (db schema v%s)", settings.app_name, __version__, version)
 
         status = await app.state.ollama.status()
@@ -72,6 +81,7 @@ def create_app(
 
     app.include_router(health.router, prefix="/api")
     app.include_router(chat.router, prefix="/api")
+    app.include_router(stt.router, prefix="/api")
 
     # Serve the built web UI (same files power the browser and the desktop shell).
     dist = settings.frontend_dist
