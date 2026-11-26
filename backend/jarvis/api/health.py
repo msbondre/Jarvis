@@ -1,4 +1,4 @@
-"""Health-check endpoint."""
+"""Health-check endpoints."""
 
 import platform
 import time
@@ -7,7 +7,6 @@ from fastapi import APIRouter, Request
 
 from jarvis import __version__
 from jarvis.db.database import check_db
-from jarvis.services.ollama import check_ollama
 
 router = APIRouter(tags=["health"])
 
@@ -22,12 +21,13 @@ async def ping() -> dict:
 async def health(request: Request) -> dict:
     settings = request.app.state.settings
     database = check_db(settings.database_path)
-    ollama = await check_ollama(request.app.state.ollama_client)
+    ollama = await request.app.state.ollama.status()
 
-    # Backend is "ok" when the DB works; a missing Ollama only degrades (AI brain is Phase 2).
+    # "ok" needs the DB plus Ollama with the configured model installed. A missing Ollama or
+    # model only degrades (the rest of the backend still works).
     if not database["ok"]:
         status = "error"
-    elif not ollama["ok"]:
+    elif not (ollama["ok"] and ollama["model_available"]):
         status = "degraded"
     else:
         status = "ok"

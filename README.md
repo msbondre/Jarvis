@@ -3,8 +3,9 @@
 A local-first, privacy-focused personal AI assistant for Windows (desktop + web).
 All AI runs on your machine through [Ollama](https://ollama.com). No paid AI APIs, no cloud AI processing.
 
-**Status: Phase 1 of 10 – Architecture & Project Foundation.** Only the backend skeleton, a health check,
-a minimal web UI and a desktop shell exist. The AI brain, voice, memory and automation come in later phases.
+**Status: Phase 2 of 10 – Core AI Brain (Ollama).** The backend can hold a conversation with the local
+model (single reply or streaming), with health/status checks and clear error handling. The web UI is still the
+Phase 1 status page; voice, memory and automation come in later phases.
 
 ---
 
@@ -31,14 +32,69 @@ Frontend development with hot reload (backend must be running):
 Configuration: copy `.env.example` to `.env`; every setting is a `JARVIS_*` variable
 (see `backend/jarvis/core/config.py`).
 
-### API (Phase 1)
+### API
 
 | Endpoint | Purpose |
 |---|---|
 | `GET /api/ping` | Cheap liveness probe (no DB/Ollama access) |
-| `GET /api/health` | Status (`ok`/`degraded`/`error`), version, uptime, database and Ollama state. `degraded` = backend fine, Ollama unreachable |
+| `GET /api/health` | Status (`ok`/`degraded`/`error`), version, uptime, database and Ollama state. `degraded` = backend fine, but Ollama is unreachable or the configured model isn't installed |
+| `GET /api/chat/status` | Ollama connection + whether the configured model is installed |
+| `POST /api/chat` | Send a conversation, receive one complete reply |
+| `POST /api/chat/stream` | Same request, reply streamed as Server-Sent Events |
 
 Interactive docs: http://127.0.0.1:8000/docs
+
+**Chat request** (the server is stateless in Phase 2: send the conversation so far each time; the last message must be from `user`; clients may not send `system` messages – the server adds JARVIS's system prompt):
+
+```http
+POST /api/chat
+{"messages": [
+  {"role": "user", "content": "My name is Tony."},
+  {"role": "assistant", "content": "Nice to meet you, Tony."},
+  {"role": "user", "content": "What is my name?"}
+], "temperature": 0.7}          // temperature optional (0-2)
+```
+
+```json
+{"message": {"role": "assistant", "content": "Your name is Tony."},
+ "model": "qwen2.5:1.5b",
+ "stats": {"total_ms": 957, "load_ms": 32, "prompt_tokens": 71,
+           "completion_tokens": 12, "tokens_per_second": 20.5}}
+```
+
+**Streaming** (`POST /api/chat/stream`, same body) returns `text/event-stream`; each event is `data: {json}`:
+
+```
+data: {"type": "delta", "content": "Your "}
+data: {"type": "delta", "content": "name is Tony."}
+data: {"type": "done", "model": "qwen2.5:1.5b", "stats": {...}}
+```
+If something fails *after* streaming began, the last event is `{"type": "error", "error": {...}}`.
+
+**Errors** always use `{"error": {"code": "...", "message": "..."}}`:
+
+| HTTP | `code` | Meaning |
+|---|---|---|
+| 422 | `invalid_request` | Failed a configured limit or rule (last message not `user`, too many/long messages). Malformed bodies return FastAPI's standard 422 `detail` list |
+| 404 | `model_not_found` | Configured model not installed – message includes the `ollama pull` command |
+| 503 | `ollama_unavailable` | Cannot connect to Ollama / connection lost |
+| 504 | `ollama_timeout` | Ollama didn't respond within `JARVIS_OLLAMA_CHAT_TIMEOUT_SECONDS` |
+| 502 | `ollama_error` | Ollama returned an error or unreadable response |
+
+### Chat settings (all via `JARVIS_*` env vars or `.env`; see `.env.example`)
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `JARVIS_OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | Ollama server |
+| `JARVIS_OLLAMA_MODEL` | `qwen2.5:1.5b` | Chat model |
+| `JARVIS_OLLAMA_TIMEOUT_SECONDS` | `3` | Connect / status-probe timeout |
+| `JARVIS_OLLAMA_CHAT_TIMEOUT_SECONDS` | `120` | Max wait for model output |
+| `JARVIS_OLLAMA_KEEP_ALIVE` / `_NUM_CTX` | `5m` / `4096` | Model residency / context window |
+| `JARVIS_SYSTEM_PROMPT` | JARVIS persona | System prompt added to every chat |
+| `JARVIS_CHAT_TEMPERATURE` / `_MAX_TOKENS` | `0.7` / `1024` | Sampling / reply length cap |
+| `JARVIS_CHAT_MAX_MESSAGES` / `_MAX_MESSAGE_CHARS` | `40` / `8000` | Input limits |
+
+Logs (`data/logs/jarvis.log`) record model, message count, token counts and timings – **never message content**.
 
 ---
 
@@ -126,7 +182,7 @@ Phase 1 installs only 4 Python packages (fastapi, uvicorn, pydantic-settings, ht
 
 | Phase | Adds |
 |---|---|
-| 2 Core AI brain | `jarvis/brain/` (chat, streaming, prompts) using `services/ollama.py`; `/api/chat` |
+| 2 Core AI brain ✅ | `jarvis/brain/` + `services/ollama.py`; `/api/chat`, `/api/chat/stream`, `/api/chat/status` |
 | 3 Voice input | `jarvis/voice/stt.py` (faster-whisper, VAD) |
 | 4 Voice output | `jarvis/voice/tts.py` (Piper) |
 | 5 Interface | Real chat/voice UI in `frontend/`, WebSocket endpoint |
@@ -155,11 +211,14 @@ Jarvis/
 │  │  ├─ __main__.py       # python -m jarvis
 │  │  ├─ main.py           # FastAPI app factory, static UI serving
 │  │  ├─ api/health.py     # /api/ping, /api/health
+│  │  ├─ api/chat.py       # /api/chat, /api/chat/stream, /api/chat/status
+│  │  ├─ brain/chat.py     # validation, system prompt, delegates to Ollama
 │  │  ├─ core/config.py    # settings
+│  │  ├─ core/errors.py    # JarvisError hierarchy (code + HTTP status)
 │  │  ├─ core/logging.py   # console + rotating file logs
 │  │  ├─ db/database.py    # SQLite connection + migrations
-│  │  └─ services/ollama.py# Ollama adapter (reachability, models)
-│  └─ tests/test_health.py
+│  │  └─ services/ollama.py# async Ollama service (status, chat, streaming, error mapping)
+│  └─ tests/ test_health.py · test_chat.py (mocked Ollama)
 ├─ frontend/               # React + TypeScript + Vite
 │  ├─ package.json · vite.config.ts · tsconfig.json · index.html
 │  └─ src/ main.tsx · App.tsx · api.ts · styles.css · vite-env.d.ts
@@ -172,7 +231,8 @@ Jarvis/
 
 ## Troubleshooting
 
-- **Health shows `degraded`**: Ollama isn't reachable. Start it (`ollama serve`) or set `JARVIS_OLLAMA_BASE_URL`.
+- **Health shows `degraded`**: Ollama isn't reachable, or the model isn't installed. Check `GET /api/chat/status`; start Ollama (`ollama serve`), set `JARVIS_OLLAMA_BASE_URL`, or `ollama pull <model>`.
+- **First chat after idle is slow (several seconds)**: Ollama is loading the model into RAM (`load_ms` in the stats). Later replies are fast; `JARVIS_OLLAMA_KEEP_ALIVE` controls how long it stays loaded.
 - **Blank page at `/`**: the UI isn't built. Run `cd frontend; npm run build`.
 - **Desktop window doesn't open**: install it with `scripts\setup.ps1 -Desktop`; requires the Edge WebView2 runtime (ships with Windows 11).
 - **Port 8000 in use**: set `JARVIS_PORT` in `.env`.

@@ -27,7 +27,24 @@ class Settings(BaseSettings):
     database_filename: str = "jarvis.db"
 
     ollama_base_url: str = "http://127.0.0.1:11434"
+    ollama_model: str = "qwen2.5:1.5b"
+    # Short timeout: connecting to Ollama and cheap probes (status / model list).
     ollama_timeout_seconds: float = 3.0
+    # Long timeout: max wait for Ollama to produce output (model load + generation chunks).
+    ollama_chat_timeout_seconds: float = 120.0
+    ollama_keep_alive: str = "5m"  # how long Ollama keeps the model in RAM after a request
+    ollama_num_ctx: int = 4096  # context window passed to the model
+
+    # Chat behaviour
+    system_prompt: str = (
+        "You are JARVIS, a helpful personal AI assistant running entirely on the user's own "
+        "computer. Be concise, accurate and friendly. If you do not know something, say so "
+        "instead of guessing. Do not claim abilities you do not have."
+    )
+    chat_temperature: float = 0.7
+    chat_max_tokens: int = 1024  # upper bound on generated tokens per reply
+    chat_max_messages: int = 40  # max messages (history + new) accepted per request
+    chat_max_message_chars: int = 8000  # max length of a single message
 
     # Built web UI served by the backend (shared by browser and desktop shell).
     frontend_dist: Path = PROJECT_ROOT / "frontend" / "dist"
