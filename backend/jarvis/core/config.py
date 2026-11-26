@@ -62,6 +62,17 @@ class Settings(BaseSettings):
     stt_max_audio_seconds: float = 120.0
     stt_min_audio_seconds: float = 0.3
 
+    # Text-to-speech (Piper, runs fully on this machine)
+    tts_enabled: bool = True  # False = JARVIS answers in text only
+    tts_voice: str = "en_GB-alan-medium"  # any Piper voice id, e.g. en_US-lessac-medium
+    tts_speed: float = 1.0  # default speaking speed (0.5 slow ... 2.0 fast)
+    tts_model_dir: Path = PROJECT_ROOT / "data" / "models" / "piper"
+    # True = never touch the network (voice must already be downloaded)
+    tts_local_files_only: bool = False
+    tts_preload: bool = False  # load the default voice at startup instead of on first use
+    tts_max_chars: int = 5000  # max text length per request
+    tts_sentence_pause_seconds: float = 0.12  # short pause appended after each sentence
+
     # Built web UI served by the backend (shared by browser and desktop shell).
     frontend_dist: Path = PROJECT_ROOT / "frontend" / "dist"
     # Extra origins allowed for the Vite dev server.

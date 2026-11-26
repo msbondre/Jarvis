@@ -27,6 +27,18 @@ export interface SttStatus {
   language: string;
 }
 
+export interface TtsStatus {
+  enabled: boolean;
+  installed: boolean;
+  voice: string;
+  voice_downloaded: boolean;
+  voices: string[];
+  speed: number;
+  loaded: boolean;
+  sample_rate: number | null;
+  max_chars: number;
+}
+
 export interface Transcription {
   text: string;
   no_speech: boolean;
@@ -58,7 +70,7 @@ export class ApiError extends Error {
   }
 }
 
-async function failure(res: Response): Promise<ApiError> {
+export async function failure(res: Response): Promise<ApiError> {
   try {
     const body = await res.json();
     if (body?.error?.message) return new ApiError(res.status, body.error.code, body.error.message);
@@ -84,6 +96,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const fetchHealth = () => request<Health>("/api/health");
 export const fetchSttStatus = () => request<SttStatus>("/api/stt/status");
+export const fetchTtsStatus = () => request<TtsStatus>("/api/tts/status");
 
 /** Upload recorded audio as the raw request body; it is transcribed locally by the backend. */
 export const transcribeAudio = (audio: Blob) =>

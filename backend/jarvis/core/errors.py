@@ -65,6 +65,38 @@ class TranscriptionFailedError(JarvisError):
     status_code = 500
 
 
+class TtsDisabledError(JarvisError):
+    code = "tts_disabled"
+    status_code = 503
+
+
+class TtsUnavailableError(JarvisError):
+    """Piper isn't installed or the voice can't be loaded/downloaded."""
+
+    code = "tts_unavailable"
+    status_code = 503
+
+
+class EmptySpeechTextError(JarvisError):
+    code = "empty_text"
+    status_code = 422
+
+
+class SpeechTextTooLongError(JarvisError):
+    code = "text_too_long"
+    status_code = 413
+
+
+class InvalidVoiceError(JarvisError):
+    code = "invalid_voice"
+    status_code = 422
+
+
+class SynthesisFailedError(JarvisError):
+    code = "synthesis_failed"
+    status_code = 500
+
+
 class OllamaError(JarvisError):
     """Base class for problems talking to the local Ollama server."""
 

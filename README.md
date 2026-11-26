@@ -3,9 +3,10 @@
 A local-first, privacy-focused personal AI assistant for Windows (desktop + web).
 All AI runs on your machine through [Ollama](https://ollama.com). No paid AI APIs, no cloud AI processing.
 
-**Status: Phase 3 of 10 – Voice Input & Speech Recognition.** You can speak to JARVIS in the web UI: your
-voice is recorded in the browser, transcribed locally with faster-whisper, and the text is sent to the local
-Ollama model. JARVIS does not speak back yet (Phase 4); wake word, memory and automation come in later phases.
+**Status: Phase 4 of 10 – Natural Voice Output.** You can speak to JARVIS in the web UI: your voice is
+transcribed locally (faster-whisper), answered by the local Ollama model, and the answer is **spoken back**
+automatically in a natural voice (Piper), with play/pause/stop and volume/speed controls. Wake word, memory and
+automation come in later phases.
 
 ---
 
@@ -43,6 +44,9 @@ Configuration: copy `.env.example` to `.env`; every setting is a `JARVIS_*` vari
 | `POST /api/chat/stream` | Same request, reply streamed as Server-Sent Events |
 | `POST /api/stt/transcribe` | Upload audio (raw request body), receive the transcript – processed locally |
 | `GET /api/stt/status` | Speech engine installed? model downloaded / loaded? active settings |
+| `POST /api/tts/stream` | Text in, speech out as Server-Sent Events, one WAV per sentence (playback starts after the first sentence) |
+| `POST /api/tts/synthesize` | Text in, the whole utterance as one `audio/wav` file |
+| `GET /api/tts/status` | Voice output enabled? Piper installed? installed voices, active voice/speed |
 
 Interactive docs: http://127.0.0.1:8000/docs
 
@@ -105,6 +109,25 @@ If something fails *after* streaming began, the last event is `{"type": "error",
 | 504 | `ollama_timeout` | Ollama didn't respond within `JARVIS_OLLAMA_CHAT_TIMEOUT_SECONDS` |
 | 502 | `ollama_error` | Ollama returned an error or unreadable response |
 
+**Text-to-speech** (`POST /api/tts/synthesize`, `POST /api/tts/stream`): body `{"text": "...", "voice": "en_GB-alan-medium", "speed": 1.0}`
+(`voice` and `speed` optional; speed 0.5–2.0). Markdown is cleaned for speech: code blocks are replaced by one spoken note
+("I've left the code on screen."), URLs/emoji/markers are dropped, list items and headings become separate sentences.
+
+```powershell
+curl.exe -X POST http://127.0.0.1:8000/api/tts/synthesize -H "Content-Type: application/json" -d "{\"text\":\"Good evening, sir.\"}" -o hello.wav
+```
+`/synthesize` returns the WAV plus headers `X-Audio-Duration`, `X-Chunks`, `X-Processing-Ms`. `/stream` sends
+`data: {"index": 0, "sample_rate": 22050, "duration": 2.5, "audio": "<base64 WAV>"}` per sentence, then
+`data: {"done": true, "chunks": N, ...}`; a failure after streaming began is a final `data: {"error": {...}}`.
+
+| HTTP | `code` | Meaning |
+|---|---|---|
+| 503 | `tts_disabled` | `JARVIS_TTS_ENABLED=false` – JARVIS answers in text only |
+| 503 | `tts_unavailable` | Piper not installed, or the voice can't be loaded/downloaded (e.g. offline) |
+| 422 | `empty_text` / `invalid_voice` | Nothing speakable in the text / malformed voice id |
+| 413 | `text_too_long` | Over `JARVIS_TTS_MAX_CHARS` (5000) |
+| 500 | `synthesis_failed` | The voice crashed while synthesizing |
+
 ### Chat settings (all via `JARVIS_*` env vars or `.env`; see `.env.example`)
 
 | Variable | Default | Purpose |
@@ -138,6 +161,37 @@ Logs (`data/logs/jarvis.log`) record model, message count, token counts and timi
 files** from Hugging Face on first use (`base.en` ≈ 145 MB). After that you can set
 `JARVIS_STT_LOCAL_FILES_ONLY=true` to guarantee fully offline operation.
 
+### Voice output settings
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `JARVIS_TTS_ENABLED` | `true` | `false` = text-only replies (the UI explains why voice is off) |
+| `JARVIS_TTS_VOICE` | `en_GB-alan-medium` | Any [Piper voice id](https://huggingface.co/rhasspy/piper-voices), e.g. `en_US-lessac-medium`, `en_US-ryan-high` |
+| `JARVIS_TTS_SPEED` | `1.0` | Default speaking speed (the UI slider overrides it per request) |
+| `JARVIS_TTS_MODEL_DIR` | `data/models/piper` | Where voices are stored (git-ignored) |
+| `JARVIS_TTS_LOCAL_FILES_ONLY` | `false` | `true` = never use the network (voices must already be downloaded) |
+| `JARVIS_TTS_PRELOAD` | `false` | Load the default voice at startup |
+| `JARVIS_TTS_MAX_CHARS` | `5000` | Max text per request |
+| `JARVIS_TTS_SENTENCE_PAUSE_SECONDS` | `0.12` | Pause after each sentence |
+
+**Voice choice (measured on this i7-1165G7, CPU, 22 kHz medium voices):** all candidates synthesize 13–15× faster than real
+time with the first sentence ready in ≈ 70 ms, use ≈ 63 MB on disk, and were understood word-for-word when fed back through
+the local Whisper model. `en_GB-alan-medium` (British male, ≈ 170 words/min – a natural pace) is the default because it
+suits the JARVIS persona. `en_US-lessac-medium` talks faster (≈ 210 wpm); `en_US-ryan-high` is a larger, higher-quality
+model (121 MB) at ≈ 3× real time. **I can't judge how natural a voice *sounds*: compare them by ear** using the samples in
+`data/tts-samples/` (git-ignored), or by switching the Voice dropdown. Download more voices with
+`backend\.venv\Scripts\python.exe -m piper.download_voices <voice-id> --download-dir data\models\piper`.
+Voices download once on first use (weights only, nothing you say is sent anywhere); afterwards set
+`JARVIS_TTS_LOCAL_FILES_ONLY=true` for guaranteed offline operation.
+
+**License note:** `piper-tts` is **GPL-3.0-or-later**. That's fine for a private personal assistant, but if you ever
+distribute JARVIS you must comply with the GPL (or swap the TTS engine; it's isolated in `services/tts.py`).
+
+**Why Server-Sent Events, not NDJSON, for the audio stream:** on this machine the browser buffers every streamed
+response except `text/event-stream` until it ends (measured: NDJSON first data after ≈ 12 s, SSE after ≈ 10 ms; curl is
+unaffected, so it looks like security software scanning browser traffic). SSE keeps first speech ≈ 0.2–0.4 s after the
+reply appears. Don't change the stream's content type.
+
 **Model choice (measured on this i7-1165G7, CPU, int8, 2.5–5.5 s spoken commands):** `tiny.en` ≈ 7–8× real-time,
 `base.en` ≈ 4.7× (a 5 s command transcribes in ≈ 0.9 s), `small.en` ≈ 1.7× (≈ 2.5 s). `base.en` is the default: fast enough to
 feel instant and noticeably more robust than `tiny.en` on real, noisy microphone speech, using ≈ 270 MB RAM. Switch to
@@ -163,6 +217,7 @@ Model sizes and STT/TTS engine choices for Phases 2–4 must be benchmarked on t
 
 | Concern | Choice | Why |
 |---|---|---|
+| TTS *(Phase 4, done)* | **Piper** (`en_GB-alan-medium`, ONNX, CPU) | Fully local, ≈ 14× faster than real time, first sentence in ≈ 70 ms, 63 MB. GPL-3.0 licensed |
 | STT *(Phase 3, done)* | **faster-whisper** (`base.en`, CPU int8) via PyAV | Fully local; PyAV decodes browser audio without installing ffmpeg. `av` is pinned `<17` (faster-whisper 1.2.x breaks on newer PyAV) |
 | Backend | **Python + FastAPI + Uvicorn** | Async, WebSocket-ready (streaming tokens/audio), auto API docs, Python owns the ML ecosystem |
 | Config | pydantic-settings (`JARVIS_*` env / `.env`) | Typed, validated, one place |
@@ -170,7 +225,6 @@ Model sizes and STT/TTS engine choices for Phases 2–4 must be benchmarked on t
 | LLM | **Ollama** over local HTTP | Already installed; swappable behind a service adapter |
 | Web UI | **React + TypeScript + Vite** | Mainstream, small output (~70 kB gzip), typed API client |
 | Desktop (Windows) | **pywebview** (Edge WebView2) | Reuses the exact web UI and backend; pure Python, no Rust/Electron (~100 MB+) needed |
-| TTS *(Phase 4)* | Piper (ONNX) candidate | Natural, offline, CPU real-time – to be benchmarked |
 | Wake word *(Phase 6)* | openWakeWord candidate | Local, lightweight |
 | Agents *(Phase 8–9)* | In-house tool registry with approval gate; MCP optional | Keeps the permission model under our control |
 
@@ -231,7 +285,7 @@ Phase 1 installs only 4 Python packages (fastapi, uvicorn, pydantic-settings, ht
 |---|---|
 | 2 Core AI brain ✅ | `jarvis/brain/` + `services/ollama.py`; `/api/chat`, `/api/chat/stream`, `/api/chat/status` |
 | 3 Voice input ✅ | `services/stt.py`, `api/stt.py` (faster-whisper); mic recording + voice panel in `frontend/` |
-| 4 Voice output | `jarvis/voice/tts.py` (Piper) |
+| 4 Voice output ✅ | `services/tts.py`, `services/speech_text.py`, `api/tts.py` (Piper); player + controls in `frontend/` |
 | 5 Interface | Real chat/voice UI in `frontend/`, WebSocket endpoint |
 | 6 Wake word / real-time | `jarvis/voice/wakeword.py`, streaming voice loop |
 | 7 Memory | `jarvis/memory/`, conversation/memory/reminder migrations, embeddings |
@@ -260,17 +314,20 @@ Jarvis/
 │  │  ├─ api/health.py     # /api/ping, /api/health
 │  │  ├─ api/chat.py       # /api/chat, /api/chat/stream, /api/chat/status
 │  │  ├─ api/stt.py        # /api/stt/transcribe, /api/stt/status
+│  │  ├─ api/tts.py        # /api/tts/stream (SSE), /api/tts/synthesize, /api/tts/status
 │  │  ├─ brain/chat.py     # validation, system prompt, delegates to Ollama
 │  │  ├─ core/config.py    # settings
 │  │  ├─ core/errors.py    # JarvisError hierarchy (code + HTTP status)
 │  │  ├─ core/logging.py   # console + rotating file logs
 │  │  ├─ db/database.py    # SQLite connection + migrations
 │  │  ├─ services/ollama.py# async Ollama service (status, chat, streaming, error mapping)
-│  │  └─ services/stt.py   # faster-whisper: decode, validate, transcribe in a worker thread
-│  └─ tests/ test_health.py · test_chat.py (mocked Ollama) · test_stt.py (mocked Whisper)
+│  │  ├─ services/stt.py   # faster-whisper: decode, validate, transcribe in a worker thread
+│  │  ├─ services/tts.py   # Piper: sentence-by-sentence synthesis in a worker thread, cancel-safe
+│  │  └─ services/speech_text.py  # Markdown -> speakable text (code blocks, URLs, lists)
+│  └─ tests/ test_health.py · test_chat.py (mocked Ollama) · test_stt.py (mocked Whisper) · test_tts.py (mocked voice + real Piper)
 ├─ frontend/               # React + TypeScript + Vite
 │  ├─ package.json · vite.config.ts · tsconfig.json · index.html
-│  └─ src/ main.tsx · App.tsx · api.ts · VoicePanel.tsx · useRecorder.ts · styles.css · vite-env.d.ts
+│  └─ src/ main.tsx · App.tsx · api.ts · VoicePanel.tsx · useRecorder.ts · speech.ts (audio player) · useSpeech.ts · styles.css · vite-env.d.ts
 ├─ desktop/
 │  ├─ main.py              # pywebview shell (--check for headless test)
 │  └─ requirements.txt
@@ -289,4 +346,7 @@ Jarvis/
 - **First transcription is slow / fails**: the speech model downloads once (≈145 MB for `base.en`) and loads (~2 s). If you're offline and it's not downloaded you get `stt_unavailable`; check `GET /api/stt/status`.
 - **`metadata_errors` error when transcribing**: PyAV is too new. `pip install "av>=14,<17"`.
 - **Vite shows stale code / "does not provide an export"**: restart `npm run dev` (its file watcher can miss changes).
+- **No sound**: click anywhere on the page / the mic once (browsers only allow audio after a click), check the Volume slider and "Speak replies aloud", and check `GET /api/tts/status`. If the Voice row says "off", `JARVIS_TTS_ENABLED=false`.
+- **First spoken reply is slower**: the voice loads once (≈ 1 s) and a new voice downloads once (≈ 63 MB).
+- **Voice pace / speed**: use the Speed slider (applies to the next reply) or `JARVIS_TTS_SPEED`.
 - **Desktop window**: the Phase 3 microphone flow was tested in Edge; microphone permission inside the pywebview/WebView2 desktop window has **not** been tested yet.

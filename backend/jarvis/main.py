@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from jarvis import __version__
-from jarvis.api import chat, health, stt
+from jarvis.api import chat, health, stt, tts
 from jarvis.brain.chat import Brain
 from jarvis.core.config import Settings, get_settings
 from jarvis.core.errors import JarvisError
@@ -23,6 +23,7 @@ from jarvis.db.database import init_db
 from jarvis.services.ollama import OllamaService
 from jarvis.services.ollama import make_client as make_ollama_client
 from jarvis.services.stt import SpeechToText
+from jarvis.services.tts import TextToSpeech
 
 logger = logging.getLogger("jarvis")
 
@@ -31,8 +32,9 @@ def create_app(
     settings: Settings | None = None,
     ollama_transport: httpx.AsyncBaseTransport | None = None,
     stt_model_factory: Callable[[Settings], Any] | None = None,
+    tts_engine_factory: Callable[[Settings, str], Any] | None = None,
 ) -> FastAPI:
-    """The two optional arguments let tests substitute a mocked Ollama / speech model;
+    """The optional arguments let tests substitute a mocked Ollama / speech model / voice;
     production leaves them None."""
     settings = settings or get_settings()
     setup_logging(settings)
@@ -48,6 +50,9 @@ def create_app(
         app.state.stt = SpeechToText(settings, stt_model_factory)
         if settings.stt_preload:
             asyncio.create_task(asyncio.to_thread(app.state.stt.warm_up))
+        app.state.tts = TextToSpeech(settings, tts_engine_factory)
+        if settings.tts_preload:
+            asyncio.create_task(asyncio.to_thread(app.state.tts.warm_up))
         logger.info("%s %s started (db schema v%s)", settings.app_name, __version__, version)
 
         status = await app.state.ollama.status()
@@ -82,6 +87,7 @@ def create_app(
     app.include_router(health.router, prefix="/api")
     app.include_router(chat.router, prefix="/api")
     app.include_router(stt.router, prefix="/api")
+    app.include_router(tts.router, prefix="/api")
 
     # Serve the built web UI (same files power the browser and the desktop shell).
     dist = settings.frontend_dist

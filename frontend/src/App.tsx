@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { fetchHealth, fetchSttStatus, type Health, type SttStatus } from "./api";
+import { fetchHealth, fetchSttStatus, fetchTtsStatus, type Health, type SttStatus, type TtsStatus } from "./api";
 import VoicePanel from "./VoicePanel";
 
 export default function App() {
   const [health, setHealth] = useState<Health | null>(null);
   const [stt, setStt] = useState<SttStatus | null>(null);
+  const [tts, setTts] = useState<TtsStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -18,6 +19,9 @@ export default function App() {
       fetchSttStatus()
         .then(setStt)
         .catch(() => setStt(null));
+      fetchTtsStatus()
+        .then(setTts)
+        .catch(() => setTts(null));
     };
     load();
     const id = setInterval(load, 5000);
@@ -40,10 +44,18 @@ export default function App() {
       ? "not installed"
       : `${stt.model} (${stt.device}, ${stt.compute_type})${stt.loaded ? "" : stt.model_downloaded ? " – ready" : " – downloads on first use"}`;
 
+  const ttsText = !tts
+    ? ""
+    : !tts.enabled
+      ? "off (text only)"
+      : !tts.installed
+        ? "not installed"
+        : `${tts.voice}${tts.loaded ? "" : tts.voice_downloaded ? " – ready" : " – downloads on first use"}`;
+
   return (
     <main className="app">
       <h1>JARVIS</h1>
-      <p className="tagline">Phase 3 – voice input</p>
+      <p className="tagline">Phase 4 – voice output</p>
 
       <section className="card">
         <div className="row">
@@ -69,6 +81,12 @@ export default function App() {
               <div className="row">
                 <span>Speech</span>
                 <span>{sttText}</span>
+              </div>
+            )}
+            {tts && (
+              <div className="row">
+                <span>Voice</span>
+                <span>{ttsText}</span>
               </div>
             )}
           </>
