@@ -1,0 +1,2 @@
+# Desktop shell only (installed into the same backend venv)
+pywebview>=5.0

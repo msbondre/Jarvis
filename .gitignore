@@ -1,0 +1,16 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+*.egg-info/
+
+# Node
+node_modules/
+frontend/dist/
+
+# Local runtime data (databases, logs, models, recordings) - never commit
+data/
+
+# Secrets / local config
+.env

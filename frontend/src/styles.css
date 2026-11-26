@@ -1,0 +1,59 @@
+:root {
+  --bg: #0b1220;
+  --card: #131c2e;
+  --text: #e6edf7;
+  --muted: #8a97ad;
+  --accent: #38bdf8;
+  --ok: #34d399;
+  --warn: #fbbf24;
+  --err: #f87171;
+  color-scheme: dark;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: system-ui, "Segoe UI", sans-serif;
+}
+
+.app {
+  max-width: 480px;
+  margin: 0 auto;
+  padding: 48px 16px;
+}
+
+h1 {
+  margin: 0;
+  letter-spacing: 0.3em;
+  color: var(--accent);
+}
+
+.tagline,
+.muted {
+  color: var(--muted);
+}
+
+.card {
+  background: var(--card);
+  border-radius: 12px;
+  padding: 16px 20px;
+  margin-top: 24px;
+}
+
+.row {
+  display: flex;
+  justify-content: space-between;
+  padding: 8px 0;
+}
+
+.badge {
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 0.85rem;
+  background: var(--muted);
+  color: #000;
+}
+.badge.ok { background: var(--ok); }
+.badge.degraded { background: var(--warn); }
+.badge.error { background: var(--err); }
