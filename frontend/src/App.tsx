@@ -10,6 +10,8 @@ import { useStatus } from "./useStatus";
 
 const TITLES: Record<AssistantState, string> = {
   idle: "Idle",
+  waiting: "Waiting for wake word",
+  wakeword: "Wake word detected",
   listening: "Listening",
   processing: "Processing",
   responding: "Responding",
@@ -22,10 +24,21 @@ export default function App() {
   const status = useStatus();
   const speech = useSpeech(prefs, status.tts);
   const conv = useConversations();
-  const a = useAssistant(conv, speech, prefs);
+  const a = useAssistant(conv, speech, prefs, status.wake);
 
   const offline = status.connection === "offline";
   const issues = systemIssues(status);
+  const handsFreeBlockedReason = offline
+    ? "The backend is offline."
+    : !status.wake
+      ? "Wake-word status is unavailable."
+      : !status.wake.enabled
+        ? "The wake word is turned off on the server (JARVIS_WAKE_ENABLED)."
+        : status.stt && !status.stt.installed
+          ? "Speech recognition is not installed."
+          : status.wake.in_use && !a.wake.active
+            ? "Another JARVIS window is already listening for the wake word."
+            : null;
 
   // The shell overrides the assistant's state when the backend itself is unreachable.
   const state: AssistantState = offline ? "error" : a.state;
@@ -66,6 +79,7 @@ export default function App() {
           volume={prefs.volume}
           onVolume={(v) => set("volume", v)}
           micBlockedReason={micBlockedReason}
+          handsFreeBlockedReason={handsFreeBlockedReason}
         />
         <Conversation a={a} messages={conv.messages} canSpeak={speech.available} sendDisabled={offline} />
       </main>

@@ -97,6 +97,25 @@ class SynthesisFailedError(JarvisError):
     status_code = 500
 
 
+class WakeDisabledError(JarvisError):
+    code = "wake_disabled"
+    status_code = 503
+
+
+class WakeUnavailableError(JarvisError):
+    """The wake-word models can't be loaded or downloaded."""
+
+    code = "wake_unavailable"
+    status_code = 503
+
+
+class WakeBusyError(JarvisError):
+    """Another window already has the wake-word engine open (only one microphone listener at a time)."""
+
+    code = "wake_in_use"
+    status_code = 409
+
+
 class OllamaError(JarvisError):
     """Base class for problems talking to the local Ollama server."""
 

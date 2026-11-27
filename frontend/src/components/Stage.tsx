@@ -7,6 +7,8 @@ import { Orb } from "./Orb";
 
 const NAMES: Record<AssistantState, string> = {
   idle: "Idle",
+  waiting: "Waiting for wake word",
+  wakeword: "Wake word detected",
   listening: "Listening",
   processing: "Processing",
   responding: "Responding",
@@ -24,6 +26,7 @@ export function Stage({
   volume,
   onVolume,
   micBlockedReason,
+  handsFreeBlockedReason,
 }: {
   a: AssistantApi;
   speech: SpeechApi;
@@ -32,19 +35,22 @@ export function Stage({
   volume: number;
   onVolume: (v: number) => void;
   micBlockedReason: string | null;
+  handsFreeBlockedReason: string | null;
 }) {
-  const recording = a.rec.state === "recording";
-  const requesting = a.rec.state === "requesting";
-  const cancelling = !recording && !requesting && a.busy;
+  const wake = a.wake;
+  const manualRecording = a.rec.state === "recording";
+  const recording = manualRecording || wake.phase === "capturing";
+  const requesting = a.rec.state === "requesting" || wake.phase === "starting";
+  const cancelling = !recording && !requesting && (a.busy || wake.phase === "detected");
   const paused = speech.state === "paused";
 
   const getLevel = useCallback(
-    () => (state === "listening" ? a.rec.getLevel() : speech.getLevel()),
-    [state, a.rec, speech],
+    () => (state === "listening" ? (wake.active ? wake.getLevel() : a.rec.getLevel()) : speech.getLevel()),
+    [state, wake, a.rec, speech],
   );
 
   const micLabel = recording ? "Stop recording" : cancelling ? "Cancel" : "Start recording";
-  const hint = recording ? `${fmt(a.rec.seconds)} / ${fmt(MAX_RECORD_SECONDS)}` : null;
+  const hint = manualRecording ? `${fmt(a.rec.seconds)} / ${fmt(MAX_RECORD_SECONDS)}` : null;
 
   return (
     <section className="stage" data-state={state} aria-label="JARVIS status">
@@ -100,7 +106,10 @@ export function Stage({
           onClick={a.primaryAction}
           disabled={requesting || !!micBlockedReason}
           aria-label={micLabel}
-          title={micBlockedReason ?? (recording ? "Stop and send" : cancelling ? "Cancel (Esc)" : "Talk to JARVIS")}
+          title={
+            micBlockedReason ??
+            (recording ? "Stop and send" : cancelling ? "Cancel (Esc)" : wake.active ? "Talk now (no wake word needed)" : "Talk to JARVIS")
+          }
         >
           {recording ? <StopIcon size={26} /> : cancelling ? <CloseIcon size={26} /> : <MicIcon size={26} />}
         </button>
@@ -119,6 +128,35 @@ export function Stage({
         </label>
       </div>
       {micBlockedReason && <p className="muted small center">{micBlockedReason}</p>}
+
+      <div className="handsfree">
+        <button
+          className={`hf-toggle ${wake.active ? "on" : ""}`}
+          role="switch"
+          aria-checked={wake.active}
+          aria-label="Hands-free wake word"
+          onClick={wake.active ? a.disableHandsFree : a.enableHandsFree}
+          disabled={wake.phase === "starting" || (!wake.active && !!handsFreeBlockedReason)}
+          title={handsFreeBlockedReason ?? (wake.active ? "Turn hands-free listening off (releases the microphone)" : "Turn on the microphone and listen for the wake word")}
+        >
+          <span className="hf-track" aria-hidden="true">
+            <span className="hf-knob" />
+          </span>
+          <span className="hf-text">
+            {wake.phase === "starting"
+              ? "Starting hands-free…"
+              : wake.active
+                ? `Hands-free ON – say “${a.phrase}”`
+                : "Hands-free (wake word) is off"}
+          </span>
+        </button>
+        {!wake.active && handsFreeBlockedReason && <p className="muted small center">{handsFreeBlockedReason}</p>}
+        <p className="muted small center hf-note">
+          {wake.active
+            ? "The microphone is open and processed on this computer only. Nothing is recorded or sent anywhere."
+            : "Off: the microphone is not in use."}
+        </p>
+      </div>
     </section>
   );
 }

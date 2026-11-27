@@ -87,6 +87,18 @@ export function Header({
         </div>
       </div>
 
+      {a.wake.active && (
+        // Always visible while the microphone is open for the wake word: background listening is never hidden.
+        <div className="miclive" role="status" aria-live="polite">
+          <span className="live-dot" aria-hidden="true" />
+          <strong>Microphone live</strong>
+          <span className="miclive-note"> · listening for “{a.phrase}”</span>
+          <button className="link" onClick={a.disableHandsFree}>
+            Turn off
+          </button>
+        </div>
+      )}
+
       <nav className="header-actions" aria-label="Main">
         <Popover
           label={CONNECTION_LABEL[status.connection]}
@@ -182,6 +194,58 @@ export function Header({
               </label>
             )}
             <p className="muted small">Speed and voice apply to the next reply. Esc stops JARVIS at any time.</p>
+
+            <h3 className="settings-sub">Hands-free (wake word)</h3>
+            {status.wake && (
+              <>
+                <label className="field">
+                  <span>Wake word</span>
+                  <select value={prefs.wakeModel || status.wake.model} onChange={(e) => setPref("wakeModel", e.target.value)} aria-label="Wake word">
+                    {status.wake.models.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.phrase}
+                        {m.downloaded ? "" : " (downloads on first use)"}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="field">
+                  <span>When I hear it, JARVIS…</span>
+                  <select
+                    value={prefs.wakeAck || status.wake.ack}
+                    onChange={(e) => setPref("wakeAck", e.target.value as Prefs["wakeAck"])}
+                    aria-label="Acknowledgement"
+                  >
+                    <option value="chime">plays a short chime</option>
+                    <option value="voice">says “Yes?”</option>
+                    <option value="none">stays silent</option>
+                  </select>
+                </label>
+                <label className="field">
+                  <span>Wait for my command up to {prefs.wakeTimeout || status.wake.listen_timeout_seconds} s</span>
+                  <input
+                    type="range"
+                    min={3}
+                    max={15}
+                    step={1}
+                    value={prefs.wakeTimeout || status.wake.listen_timeout_seconds}
+                    onChange={(e) => setPref("wakeTimeout", Number(e.target.value))}
+                    aria-label="Listening timeout"
+                  />
+                </label>
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={prefs.wakeBargeIn ? prefs.wakeBargeIn === "on" : status.wake.barge_in}
+                    onChange={(e) => setPref("wakeBargeIn", e.target.checked ? "on" : "off")}
+                  />
+                  Let the wake word interrupt JARVIS while it speaks
+                </label>
+                <p className="muted small">
+                  A new wake word applies the next time you turn hands-free on. Hands-free is always off when JARVIS opens.
+                </p>
+              </>
+            )}
           </div>
         </Popover>
       </nav>

@@ -28,6 +28,8 @@
 .shell[data-state="responding"] { --st: #818cf8; }
 .shell[data-state="speaking"]   { --st: #22d3ee; }
 .shell[data-state="error"]      { --st: #f87171; }
+.shell[data-state="waiting"]    { --st: #8aa4e0; }
+.shell[data-state="wakeword"]   { --st: #6ee7b7; }
 
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; }
@@ -266,6 +268,27 @@ input[type="checkbox"] { accent-color: var(--st); width: 16px; height: 16px; }
 .orb[data-state="error"] .ring-c { border-color: var(--accent) transparent var(--accent) transparent; transform: rotate(35deg); }
 .orb[data-state="error"] .orb-core > i { animation: core-breathe 1.8s ease-in-out infinite; }
 
+/* waiting for the wake word: armed but calm. A dimmer core and one slow ripple, like an ear listening.
+   Like idle it can last for hours, so it uses the same stepped (24 fps) low-cost animation. */
+.orb[data-state="waiting"] { --spin-a: 44s; --spin-b: 70s; --spin-c: 18s; --breath: 5.5s; }
+.orb[data-state="waiting"] .orb-glow { opacity: 0.4; }
+.orb[data-state="waiting"] .orb-core { opacity: 0.72; }
+.orb[data-state="waiting"] .orb-core > i { animation: core-breathe 5.5s ease-in-out infinite; }
+.orb[data-state="waiting"] .r1 { animation: ripple 5.5s ease-out infinite; }
+.orb[data-state="waiting"] .orb-ticks { animation-timing-function: steps(2160); }
+.orb[data-state="waiting"] .ring-a { animation-timing-function: steps(1056); }
+.orb[data-state="waiting"] .ring-b { animation-timing-function: steps(1680); }
+.orb[data-state="waiting"] .ring-c { animation-timing-function: steps(432); }
+.orb[data-state="waiting"] .orb-glow,
+.orb[data-state="waiting"] .orb-core > i { animation-timing-function: steps(66); }
+.orb[data-state="waiting"] .r1 { animation-timing-function: steps(132); }
+
+/* wake word detected: a one-shot flare (it lasts under a second, then listening begins) */
+.orb[data-state="wakeword"] { --spin-a: 7s; --spin-b: 9s; --spin-c: 0.9s; --breath: 1s; }
+.orb[data-state="wakeword"] .orb-core > i { animation: flare 0.9s ease-out 1; }
+.orb[data-state="wakeword"] .r1 { animation: ripple 0.9s ease-out 1; }
+.orb[data-state="wakeword"] .r2 { animation: ripple 0.9s ease-out 0.12s 1; }
+
 .orb[data-paused="true"] * { animation-play-state: paused !important; }
 
 /* ---------- conversation panel ---------- */
@@ -339,6 +362,31 @@ button.replay { margin-left: 4px; font-size: 0.74rem; padding: 0 4px; }
 @keyframes blink { 50% { opacity: 0; } }
 @keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @keyframes pop { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+@keyframes flare { 0% { transform: scale(1.7); } 100% { transform: scale(1); } }
+@keyframes livepulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+
+/* ---------- hands-free switch and the always-visible "microphone live" indicator ---------- */
+.handsfree { display: grid; gap: 6px; justify-items: center; margin-top: 2px; }
+.hf-toggle {
+  display: inline-flex; align-items: center; gap: 10px; cursor: pointer; color: #c4d2e6;
+  background: transparent; border: 1px solid var(--line); border-radius: 999px; padding: 7px 16px 7px 8px;
+}
+.hf-toggle:hover:not(:disabled) { border-color: var(--line-strong); }
+.hf-toggle:disabled { opacity: 0.5; cursor: not-allowed; }
+.hf-track { width: 36px; height: 20px; border-radius: 999px; background: #1a2740; position: relative; border: 1px solid var(--line-strong); flex-shrink: 0; }
+.hf-knob { position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #7b8aa6; transition: transform 0.15s, background-color 0.15s; }
+.hf-toggle.on { border-color: var(--st); }
+.hf-toggle.on .hf-track { background: color-mix(in srgb, var(--st) 35%, #0b1424); border-color: var(--st); }
+.hf-toggle.on .hf-knob { transform: translateX(16px); background: var(--st); }
+.hf-note { max-width: 380px; }
+.miclive {
+  display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px; border-radius: 999px; min-width: 0;
+  border: 1px solid rgba(248, 113, 113, 0.55); background: rgba(248, 113, 113, 0.1); color: #fecaca; font-size: 0.85rem;
+}
+.miclive button.link { color: #fecaca; text-decoration: underline; }
+.live-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--bad); flex-shrink: 0; animation: livepulse 2s steps(2) infinite; }
+.settings-sub { margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--line); }
+@media (max-width: 860px) { .miclive-note { display: none; } }
 
 /* ---------- responsive ---------- */
 @media (max-width: 940px) {

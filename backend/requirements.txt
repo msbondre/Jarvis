@@ -9,3 +9,8 @@ faster-whisper>=1.0
 av>=14,<17
 # Phase 4: local text-to-speech. NOTE: piper-tts is licensed GPL-3.0-or-later.
 piper-tts>=1.3
+# Phase 6: wake word. Our own thin pipeline over openWakeWord's ONNX models, so the only needs are libraries that
+# are already installed above; they are declared here because the code imports them directly.
+# (Deliberately NOT `pip install openwakeword`: its __init__ drags in scipy + scikit-learn, 100+ MB, unused at runtime.)
+numpy>=1.24
+onnxruntime>=1.16

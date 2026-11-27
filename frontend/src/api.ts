@@ -40,6 +40,29 @@ export interface TtsStatus {
   max_chars: number;
 }
 
+export interface WakeModelInfo {
+  id: string;
+  phrase: string;
+  downloaded: boolean;
+}
+
+export interface WakeStatus {
+  enabled: boolean;
+  model: string;
+  phrase: string;
+  models: WakeModelInfo[];
+  model_downloaded: boolean;
+  loaded: boolean;
+  in_use: boolean;
+  threshold: number;
+  cooldown_seconds: number;
+  ack: "chime" | "voice" | "none";
+  barge_in: boolean;
+  listen_timeout_seconds: number;
+  silence_seconds: number;
+  max_command_seconds: number;
+}
+
 export interface Transcription {
   text: string;
   no_speech: boolean;
@@ -98,6 +121,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export const fetchHealth = () => request<Health>("/api/health");
 export const fetchSttStatus = () => request<SttStatus>("/api/stt/status");
 export const fetchTtsStatus = () => request<TtsStatus>("/api/tts/status");
+export const fetchWakeStatus = () => request<WakeStatus>("/api/wake/status");
 
 /** Upload recorded audio as the raw request body; it is transcribed locally by the backend. */
 export const transcribeAudio = (audio: Blob, signal?: AbortSignal) =>

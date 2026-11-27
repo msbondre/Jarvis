@@ -90,6 +90,44 @@ export class SpeechPlayer {
     return Math.min(1, Math.sqrt(sum / this.levelBuf.length) * 3);
   };
 
+  /** A short rising two-tone "I heard you" sound, through the same (already unlocked) output and volume as the voice. */
+  async chime(): Promise<void> {
+    const ctx = this.ensureContext();
+    if (ctx.state === "suspended" && !this.userPaused) await ctx.resume().catch(() => {});
+    const t0 = ctx.currentTime + 0.02;
+    const tone = (freq: number, start: number, dur: number) => {
+      const osc = ctx.createOscillator();
+      const env = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.value = freq;
+      env.gain.setValueAtTime(0.0001, t0 + start);
+      env.gain.exponentialRampToValueAtTime(0.5, t0 + start + 0.015);
+      env.gain.exponentialRampToValueAtTime(0.0001, t0 + start + dur);
+      osc.connect(env);
+      env.connect(this.gain!);
+      osc.start(t0 + start);
+      osc.stop(t0 + start + dur + 0.02);
+    };
+    tone(880, 0, 0.13);
+    tone(1318.5, 0.11, 0.2);
+    await new Promise((r) => setTimeout(r, 420));
+  }
+
+  /** Speak and resolve only when the voice has finished playing (used for a spoken acknowledgement). */
+  async speakAndWait(text: string, opts: SpeakOptions = {}, timeoutMs = 6000): Promise<void> {
+    await this.speak(text, opts);
+    if (this.snapshot.state === "idle") return;
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        unsubscribe();
+        resolve();
+      };
+      const timer = setTimeout(done, timeoutMs);
+      const unsubscribe = this.subscribe(() => this.snapshot.state === "idle" && done());
+    });
+  }
+
   async speak(text: string, opts: SpeakOptions = {}) {
     this.stop();
     const gen = this.generation; // stop() bumped it; this utterance owns the new value

@@ -8,8 +8,24 @@ export interface Prefs {
   volume: number; // 0..1
   speed: number; // 0.5..2
   voice: string; // "" = server default
+  // Hands-free (wake word). Whether listening is ON is deliberately NOT stored: the microphone is never
+  // switched on by itself - the user turns it on, every time JARVIS is opened.
+  wakeModel: string; // "" = server default ("Hey Jarvis")
+  wakeAck: "" | "chime" | "voice" | "none"; // "" = server default
+  wakeTimeout: number; // seconds to wait for the command after the wake word; 0 = server default
+  wakeBargeIn: "" | "on" | "off"; // may the wake word interrupt JARVIS while it speaks; "" = server default
 }
-const DEFAULTS: Prefs = { autoSpeak: true, autoSend: true, volume: 0.9, speed: 1.0, voice: "" };
+const DEFAULTS: Prefs = {
+  autoSpeak: true,
+  autoSend: true,
+  volume: 0.9,
+  speed: 1.0,
+  voice: "",
+  wakeModel: "",
+  wakeAck: "",
+  wakeTimeout: 0,
+  wakeBargeIn: "",
+};
 
 function load(): Prefs {
   try {

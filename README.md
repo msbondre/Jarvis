@@ -3,10 +3,11 @@
 A local-first, privacy-focused personal AI assistant for Windows (desktop + web).
 All AI runs on your machine through [Ollama](https://ollama.com). No paid AI APIs, no cloud AI processing.
 
-**Status: Phase 5 of 10 – Desktop & Web Interface.** A futuristic reactor-orb interface, identical in the browser
-and in the native Windows window. Talk to JARVIS: your voice is transcribed locally (faster-whisper), the reply
-streams in live from the local Ollama model, and is **spoken back** in a natural voice (Piper). The orb shows what
-JARVIS is doing at every moment. Wake word, memory and automation come in later phases.
+**Status: Phase 6 of 10 – Wake Word & Real-time Voice.** A futuristic reactor-orb interface, identical in the browser
+and in the native Windows window. Talk to JARVIS by clicking the mic **or hands-free: say “Hey Jarvis”** (opt-in, off
+by default). Your voice is transcribed locally (faster-whisper), the reply streams in live from the local Ollama model,
+and is **spoken back** in a natural voice (Piper). The orb shows what JARVIS is doing at every moment. Memory and
+automation come in later phases.
 
 ---
 
@@ -48,7 +49,9 @@ The orb, the state label and the mic button all change with **one** state, deriv
 
 | State | When | Orb look | Mic button |
 |---|---|---|---|
-| **Idle** | Waiting for you | Slow blue breathing, calm rings | 🎤 Start |
+| **Idle** | Waiting for you; microphone **off** | Slow blue breathing, calm rings | 🎤 Start |
+| **Waiting for wake word** | Hands-free is on: microphone open, listening for “Hey Jarvis” | Dim slate-blue, calm, one slow ripple (plus the red **Microphone live** indicator) | 🎤 Talk now |
+| **Wake word detected** | The wake word was just heard | Mint flare for under a second (chime or “Yes?”) | ✕ Cancel |
 | **Listening** | Recording your voice | Teal, ripples, **core pulses with your microphone level**, timer | ■ Stop & send |
 | **Processing** | Transcribing, or waiting for the first word of the reply | Amber, fast spinning arc | ✕ Cancel |
 | **Responding** | The reply is streaming in (or the voice is being prepared) | Indigo, fast counter-rotating ring; text appears live with a caret | ✕ Cancel |
@@ -58,9 +61,38 @@ The orb, the state label and the mic button all change with **one** state, deriv
 Each state differs in colour **and** shape/motion **and** a text label, so it never relies on colour alone. With the
 OS "reduce motion" setting on, animations stop but the colour, shape and label differences remain.
 
+### Hands-free: “Hey Jarvis”
+
+Hands-free is **off whenever JARVIS opens** and is never turned on by itself. Flip the **Hands-free** switch under the
+orb (or press **Turn off** in the header any time).
+
+```
+ switch ON ─▶ microphone opens ─▶ WAITING ─ "Hey Jarvis" ─▶ chime ─▶ LISTENING ─ you stop talking ─▶ PROCESSING
+      ▲                                                                                                  │
+      └──────────────── back to WAITING ◀── SPEAKING ◀── RESPONDING (streamed reply) ◀───────────────────┘
+```
+
+- **Acknowledgement:** a short two-tone chime (default), or JARVIS says “Yes?”, or silence — your choice in **Settings → Hands-free**.
+- **Your command** ends when you pause for ~1.2 s. If nothing is said within the **listening timeout** (6 s by default, adjustable 3–15 s in Settings) JARVIS says so and returns to waiting.
+- **False wake-ups are handled**: a quiet room, ordinary conversation and noise don't trigger it; if a stray sound does, the timeout (or the speech recogniser finding no speech in what was recorded) just sends JARVIS back to waiting without sending anything to the AI.
+- **While JARVIS is thinking or speaking it does not listen for the wake word**, so its own voice can't re-trigger it. Optional **barge-in** (Settings) lets the wake word interrupt it, but only on a much more confident match. Esc or the Cancel button always interrupt.
+- **One microphone, no conflicts:** a single microphone stream feeds both the wake-word engine and the command recorder. The big mic button still works while hands-free is on (it records right away, no wake word needed) and reuses that same stream.
+- **Only one window listens at a time** (a second browser tab or desktop window is told so, instead of fighting over the microphone).
+- **Visible and controllable:** while the microphone is open the header shows a red **“Microphone live · listening for ‘Hey Jarvis’”** indicator with a Turn off button, the switch is on, and the page title says “Waiting for wake word”. Turning it off, closing the window, or any failure releases the microphone immediately.
+
+**Privacy.** Wake-word detection and speech recognition run on this computer. Microphone audio travels only from your browser/desktop window to the JARVIS backend on `127.0.0.1` — nothing leaves the machine, **nothing is recorded or saved**, and audio is never logged (only counts and timings). The wake-word socket refuses connections from other websites.
+
+**Choosing the wake word.** Settings → Hands-free → *Wake word*: Hey Jarvis (default), Alexa, Hey Mycroft or Hey Rhasspy (each downloads once, ≈1 MB). Set a default with `JARVIS_WAKE_MODEL`; a custom [openWakeWord](https://github.com/dscripka/openWakeWord) model is supported with `JARVIS_WAKE_MODEL_PATH` (+ `JARVIS_WAKE_PHRASE` for the name shown). Arbitrary new phrases need a model trained for them (openWakeWord's training notebook); they cannot be typed in.
+
+**How well does it work?** Measured with 54 spoken “Hey Jarvis” clips (4 Piper voices at 3 speeds, 2 Windows voices) and 94 negative clips (near-miss phrases, ordinary speech, 8 kinds of noise/silence): **54/54 detected** at the default threshold; **no false triggers on any noise, silence, hum, clicks, tone or speech babble**. Honest caveats: it also fires on **“Jarvis” alone** and, for one voice, on **“Hey Travis”** (near-homophones); all of this is *synthetic* speech — real microphones, accents and noisy rooms will do worse, and I could not test with a human voice. If it misfires in your room raise `JARVIS_WAKE_THRESHOLD` (e.g. 0.7) or `JARVIS_WAKE_PATIENCE`; if it misses you, lower the threshold.
+
+**Cost.** Detection takes ≈2.2 ms per 80 ms of audio (≈3% of one core). Measured live in the app: ≈8% of one core in the backend and ≈10% in the page while listening (≈1% / 4% when off), and ≈16 MB of extra memory (flat over a 3-minute soak; no growth). Turn it off when you don't need it.
+
+**Licenses.** openWakeWord's code is Apache-2.0, but its **pre-trained wake-word models are CC BY-NC-SA 4.0 (non-commercial)** — fine for a personal assistant; train your own model for commercial use. JARVIS uses the same three small ONNX models through its own thin pipeline (`backend/jarvis/services/wakeword.py`) instead of `pip install openwakeword`, whose package imports scipy and scikit-learn (100+ MB) that inference never uses; the port was verified **frame-by-frame identical** to the reference implementation.
+
 ### Using it
 
-- **Talk:** click the mic (allow microphone access once), speak, click again. Or type and press Enter.
+- **Talk:** click the mic (allow microphone access once), speak, click again. Or type and press Enter. Or turn on **Hands-free** and say the wake word.
 - **Esc** cancels whatever JARVIS is doing (recording, thinking, writing, speaking). **Cancel** keeps a half-written reply, marked "stopped".
 - **Voice controls:** pause / resume / stop, volume slider, 🔊 Replay on every reply. Speed, voice and "speak replies aloud" are in **Settings**.
 - **Conversations:** **New** starts a fresh conversation (the old one stays in **History** for this session); **Clear** deletes the current one for good. Messages carry timestamps; scrolling up pauses auto-follow and shows a **Latest** button.
@@ -88,6 +120,8 @@ Closing the window leaves a separately-started backend running.
 | `POST /api/tts/stream` | Text in, speech out as Server-Sent Events, one WAV per sentence (playback starts after the first sentence) |
 | `POST /api/tts/synthesize` | Text in, the whole utterance as one `audio/wav` file |
 | `GET /api/tts/status` | Voice output enabled? Piper installed? installed voices, active voice/speed |
+| `GET /api/wake/status` | Wake word available? models, phrase, threshold, command-capture timings, is a window listening |
+| `WS /api/wake/ws[?model=…]` | The wake-word engine: send 16 kHz mono 16-bit PCM frames, receive `{"type":"wake"}` events. One listener at a time; same-site origins only. Protocol documented at the top of `backend/jarvis/api/wake.py` |
 
 Interactive docs: http://127.0.0.1:8000/docs
 
@@ -201,6 +235,25 @@ Logs (`data/logs/jarvis.log`) record model, message count, token counts and timi
 **Privacy:** audio never leaves your machine. The *only* network use is the **one-time download of the model
 files** from Hugging Face on first use (`base.en` ≈ 145 MB). After that you can set
 `JARVIS_STT_LOCAL_FILES_ONLY=true` to guarantee fully offline operation.
+
+### Wake word settings
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `JARVIS_WAKE_ENABLED` | `true` | Whether the feature is available at all (listening still starts **off** every time) |
+| `JARVIS_WAKE_MODEL` | `hey_jarvis` | `hey_jarvis` · `alexa` · `hey_mycroft` · `hey_rhasspy` |
+| `JARVIS_WAKE_MODEL_PATH` / `_PHRASE` | – | A custom openWakeWord `.onnx` model, and the name to show for it |
+| `JARVIS_WAKE_THRESHOLD` | `0.5` | Score needed to count as the wake word (0.05–0.99). Higher = fewer false wakes, more misses |
+| `JARVIS_WAKE_PATIENCE` | `1` | Consecutive 80 ms frames above the threshold required |
+| `JARVIS_WAKE_COOLDOWN_SECONDS` | `2.0` | Ignore re-triggers right after a detection |
+| `JARVIS_WAKE_STRICT_THRESHOLD` | `0.85` | The higher bar used while JARVIS speaks (barge-in) |
+| `JARVIS_WAKE_ACK` | `chime` | `chime` · `voice` ("Yes?") · `none` — default; changeable in Settings |
+| `JARVIS_WAKE_BARGE_IN` | `false` | Let the wake word interrupt JARVIS while it is speaking — default; changeable in Settings |
+| `JARVIS_WAKE_LISTEN_TIMEOUT_SECONDS` | `6` | How long to wait for the command after the wake word (2–30) |
+| `JARVIS_WAKE_SILENCE_SECONDS` | `1.2` | Silence that ends the command (0.4–5) |
+| `JARVIS_WAKE_MAX_COMMAND_SECONDS` | `20` | Hard cap on one command (3–120) |
+| `JARVIS_WAKE_MODEL_DIR` | `data/models/wakeword` | Where the models live (git-ignored; ≈1 MB each) |
+| `JARVIS_WAKE_LOCAL_FILES_ONLY` | `false` | `true` = never download; the models must already be there |
 
 ### Voice output settings
 
@@ -328,7 +381,7 @@ Phase 1 installs only 4 Python packages (fastapi, uvicorn, pydantic-settings, ht
 | 3 Voice input ✅ | `services/stt.py`, `api/stt.py` (faster-whisper); mic recording + voice panel in `frontend/` |
 | 4 Voice output ✅ | `services/tts.py`, `services/speech_text.py`, `api/tts.py` (Piper); player + controls in `frontend/` |
 | 5 Interface ✅ | Reactor-orb UI, state machine, live-streamed replies, session conversations (frontend only; backend unchanged) |
-| 6 Wake word / real-time | `jarvis/voice/wakeword.py`, streaming voice loop |
+| 6 Wake word / real-time ✅ | `services/wakeword.py`, `api/wake.py` (WebSocket); `frontend/src/wake/` (one shared microphone, endpointing, hooks) |
 | 7 Memory | `jarvis/memory/`, conversation/memory/reminder migrations, embeddings |
 | 8 Intelligence | `jarvis/agents/` tool registry, web search, coding helpers |
 | 9 Control | `jarvis/automation/` + approval gate |
@@ -364,16 +417,20 @@ Jarvis/
 │  │  ├─ services/ollama.py# async Ollama service (status, chat, streaming, error mapping)
 │  │  ├─ services/stt.py   # faster-whisper: decode, validate, transcribe in a worker thread
 │  │  ├─ services/tts.py   # Piper: sentence-by-sentence synthesis in a worker thread, cancel-safe
-│  │  └─ services/speech_text.py  # Markdown -> speakable text (code blocks, URLs, lists)
-│  └─ tests/ test_health.py · test_chat.py (mocked Ollama) · test_stt.py (mocked Whisper) · test_tts.py (mocked voice + real Piper)
+│  │  ├─ services/speech_text.py  # Markdown -> speakable text (code blocks, URLs, lists)
+│  │  ├─ services/wakeword.py     # wake word: streaming feature pipeline + detector on 3 ONNX models
+│  │  └─ api/wake.py              # /api/wake/status and the /api/wake/ws WebSocket
+│  └─ tests/ test_health.py · test_chat.py (mocked Ollama) · test_stt.py (mocked Whisper) · test_tts.py (mocked voice + real Piper) · test_wakeword.py (fake + real models)
 ├─ frontend/               # React + TypeScript + Vite
 │  ├─ package.json · vite.config.ts · tsconfig.json · index.html
 │  └─ src/
 │     ├─ App.tsx · main.tsx · styles.css          # shell + the whole visual design
 │     ├─ components/ Orb · Stage · Header · Conversation · Popover · icons
-│     ├─ useAssistant.ts   # THE state machine: mic -> STT -> streamed chat -> voice; derives the 6 states
+│     ├─ useAssistant.ts   # THE state machine: mic/wake word -> STT -> streamed chat -> voice; derives the 8 states
 │     ├─ useConversations.ts · usePrefs.ts · useStatus.ts · useSpeech.ts · useRecorder.ts
-│     └─ api.ts · sse.ts · speech.ts (Web Audio player)
+│     ├─ wake/ micSession (ONE shared mic + AudioWorklet) · wakeClient (WebSocket) · commandCapture (endpointing,
+│     │        pure logic) · useWakeWord (the hands-free engine) · pcm (worklet source, WAV encoder)
+│     └─ api.ts · sse.ts · speech.ts (Web Audio player + chime)
 ├─ desktop/
 │  ├─ main.py              # pywebview shell (--check for headless test)
 │  └─ requirements.txt
@@ -391,6 +448,11 @@ Jarvis/
 - **Microphone blocked**: click the lock icon in the address bar → allow Microphone, reload. Browsers only allow the mic on `http://127.0.0.1`/`localhost` or https – not on a LAN IP address.
 - **First transcription is slow / fails**: the speech model downloads once (≈145 MB for `base.en`) and loads (~2 s). If you're offline and it's not downloaded you get `stt_unavailable`; check `GET /api/stt/status`.
 - **`metadata_errors` error when transcribing**: PyAV is too new. `pip install "av>=14,<17"`.
+- **Hands-free switch is greyed out**: the reason is printed under it — backend offline, the wake word turned off on the server, speech recognition missing, or another JARVIS window already listening.
+- **"Hey Jarvis" isn't noticed**: check the red *Microphone live* indicator is showing and the orb says *Waiting for wake word*; speak at normal volume about an arm's length from the microphone; lower `JARVIS_WAKE_THRESHOLD` (try 0.35). It only listens while JARVIS is idle.
+- **It wakes up by itself**: raise `JARVIS_WAKE_THRESHOLD` (try 0.7) and/or `JARVIS_WAKE_PATIENCE=2`; "Jarvis" and "Hey Travis" are known look-alikes.
+- **"Could not load the wake-word model"**: the models download once (≈1 MB each) on first use; check your connection, or put the `.onnx` files in `data\models\wakeword` and set `JARVIS_WAKE_LOCAL_FILES_ONLY=true`.
+- **The wake-word socket fails through `npm run dev`**: the Vite proxy needs `ws: true` (already set in `vite.config.ts`); restart `npm run dev` after changing it.
 - **Vite shows stale code / "does not provide an export"**: restart `npm run dev` (its file watcher can miss changes).
 - **No sound**: click anywhere on the page / the mic once (browsers only allow audio after a click), check the Volume slider and "Speak replies aloud", and check `GET /api/tts/status`. If the Voice row says "off", `JARVIS_TTS_ENABLED=false`.
 - **First spoken reply is slower**: the voice loads once (≈ 1 s) and a new voice downloads once (≈ 63 MB).

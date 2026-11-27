@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { fetchHealth, fetchSttStatus, fetchTtsStatus, type Health, type SttStatus, type TtsStatus } from "./api";
+import {
+  fetchHealth,
+  fetchSttStatus,
+  fetchTtsStatus,
+  fetchWakeStatus,
+  type Health,
+  type SttStatus,
+  type TtsStatus,
+  type WakeStatus,
+} from "./api";
 
 export type Connection = "connecting" | "online" | "degraded" | "offline";
 
@@ -14,6 +23,7 @@ export function useStatus() {
   const [health, setHealth] = useState<Health | null>(null);
   const [stt, setStt] = useState<SttStatus | null>(null);
   const [tts, setTts] = useState<TtsStatus | null>(null);
+  const [wake, setWake] = useState<WakeStatus | null>(null);
   const [failures, setFailures] = useState(0);
   const timer = useRef<number | undefined>(undefined);
   const stopped = useRef(false);
@@ -22,15 +32,17 @@ export function useStatus() {
   const poll = useCallback(async () => {
     window.clearTimeout(timer.current);
     try {
-      const [h, s, t] = await Promise.all([
+      const [h, s, t, w] = await Promise.all([
         fetchHealth(),
         fetchSttStatus().catch(() => null),
         fetchTtsStatus().catch(() => null),
+        fetchWakeStatus().catch(() => null),
       ]);
       if (stopped.current) return;
       setHealth(h);
       setStt(s);
       setTts(t);
+      setWake(w);
       failuresRef.current = 0;
       setFailures(0);
     } catch {
@@ -61,7 +73,7 @@ export function useStatus() {
           ? "online"
           : "degraded";
 
-  return { health, stt, tts, connection, refresh: poll };
+  return { health, stt, tts, wake, connection, refresh: poll };
 }
 
 export type StatusApi = ReturnType<typeof useStatus>;

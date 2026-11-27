@@ -3,6 +3,7 @@
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # backend/jarvis/core/config.py -> project root is three levels above "backend"
@@ -72,6 +73,25 @@ class Settings(BaseSettings):
     tts_preload: bool = False  # load the default voice at startup instead of on first use
     tts_max_chars: int = 5000  # max text length per request
     tts_sentence_pause_seconds: float = 0.12  # short pause appended after each sentence
+
+    # Wake word ("Hey Jarvis") - detected locally by openWakeWord's ONNX models. Listening itself is OFF until
+    # the user switches it on in the UI; this flag only says whether the feature is available at all.
+    wake_enabled: bool = True
+    wake_model: str = "hey_jarvis"  # hey_jarvis | alexa | hey_mycroft | hey_rhasspy
+    wake_model_path: Path | None = None  # a custom openWakeWord .onnx file; overrides wake_model
+    wake_phrase: str = ""  # display name for a custom model (e.g. "Computer")
+    wake_threshold: float = Field(default=0.5, ge=0.05, le=0.99)  # score needed to count as the wake word
+    wake_strict_threshold: float = Field(default=0.85, ge=0.05, le=0.99)  # used while JARVIS is speaking (barge-in)
+    wake_patience: int = Field(default=1, ge=1, le=10)  # consecutive 80 ms frames above the threshold
+    wake_cooldown_seconds: float = Field(default=2.0, ge=0.0, le=30.0)  # ignore re-triggers after a detection
+    wake_model_dir: Path = PROJECT_ROOT / "data" / "models" / "wakeword"
+    wake_local_files_only: bool = False  # True = never download the models
+    wake_ack: str = "chime"  # chime | voice | none: how JARVIS acknowledges the wake word
+    wake_barge_in: bool = False  # allow the wake word to interrupt JARVIS while it is speaking
+    # Hands-free command capture (used by the UI; the server only publishes the values)
+    wake_listen_timeout_seconds: float = Field(default=6.0, ge=2.0, le=30.0)  # wait this long for the command to start
+    wake_silence_seconds: float = Field(default=1.2, ge=0.4, le=5.0)  # this much silence ends the command
+    wake_max_command_seconds: float = Field(default=20.0, ge=3.0, le=120.0)
 
     # Built web UI served by the backend (shared by browser and desktop shell).
     frontend_dist: Path = PROJECT_ROOT / "frontend" / "dist"
