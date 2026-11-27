@@ -1,5 +1,6 @@
 """JARVIS desktop shell (Windows): a native window around the same backend + web UI.
 
+Same UI and backend as the browser version (nothing is duplicated): this only adds a native window.
 Run from the project root:  backend\\.venv\\Scripts\\python.exe desktop\\main.py
 Options:  --check   start backend, verify /api/health, exit (no window; used for testing)
 """
@@ -63,8 +64,18 @@ def main() -> int:
         print("pywebview not installed. Run: backend\\.venv\\Scripts\\pip install -r desktop\\requirements.txt")
         return 1
 
-    webview.create_window(settings.app_name, url, width=1100, height=720, min_size=(480, 400))
-    webview.start()
+    webview.create_window(
+        settings.app_name,
+        url,
+        width=1240,
+        height=820,
+        min_size=(760, 560),
+        background_color="#04070d",  # same as the UI, so there is no white flash while it loads
+        text_select=True,  # pywebview blocks selecting text by default; users need to copy replies
+    )
+    # A persistent profile (not pywebview's default private mode) so the microphone permission
+    # decision and the user's voice settings survive restarts. Kept in data/ (git-ignored).
+    webview.start(private_mode=False, storage_path=str(settings.data_dir / "webview"))
     if server:
         server.should_exit = True
     return 0

@@ -1,4 +1,5 @@
 import { ApiError, failure } from "./api";
+import { sseEvents } from "./sse";
 
 export type SpeechState = "idle" | "loading" | "speaking" | "paused";
 export interface SpeechSnapshot {
@@ -27,6 +28,8 @@ function base64ToBytes(b64: string): ArrayBuffer {
 export class SpeechPlayer {
   private ctx: AudioContext | null = null;
   private gain: GainNode | null = null;
+  private analyser: AnalyserNode | null = null;
+  private levelBuf: Uint8Array<ArrayBuffer> | null = null;
   private abort: AbortController | null = null;
   private sources = new Set<AudioBufferSourceNode>();
   private nextStart = 0;
@@ -54,7 +57,12 @@ export class SpeechPlayer {
       this.ctx = new AudioContext();
       this.gain = this.ctx.createGain();
       this.gain.gain.value = this.volume;
-      this.gain.connect(this.ctx.destination);
+      // gain -> analyser -> speakers; the analyser only *reads* the signal (drives the orb animation)
+      this.analyser = this.ctx.createAnalyser();
+      this.analyser.fftSize = 256;
+      this.levelBuf = new Uint8Array(new ArrayBuffer(this.analyser.fftSize));
+      this.gain.connect(this.analyser);
+      this.analyser.connect(this.ctx.destination);
     }
     return this.ctx;
   }
@@ -69,6 +77,18 @@ export class SpeechPlayer {
     this.volume = Math.min(1, Math.max(0, v));
     if (this.gain) this.gain.gain.value = this.volume;
   }
+
+  /** Current loudness of the voice, 0..1 (0 when not speaking). Cheap enough to call every frame. */
+  getLevel = (): number => {
+    if (!this.analyser || !this.levelBuf || this.snapshot.state !== "speaking") return 0;
+    this.analyser.getByteTimeDomainData(this.levelBuf);
+    let sum = 0;
+    for (let i = 0; i < this.levelBuf.length; i++) {
+      const v = (this.levelBuf[i] - 128) / 128;
+      sum += v * v;
+    }
+    return Math.min(1, Math.sqrt(sum / this.levelBuf.length) * 3);
+  };
 
   async speak(text: string, opts: SpeakOptions = {}) {
     this.stop();
@@ -89,24 +109,12 @@ export class SpeechPlayer {
       if (!res.ok) throw await failure(res);
       if (!res.body) throw new ApiError(0, "no_stream", "The browser could not read the audio stream.");
 
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      // Server-Sent Events: frames of "data: {json}" separated by a blank line.
-      let buffer = "";
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (gen !== this.generation) return; // stopped or replaced meanwhile
-        if (value) buffer += decoder.decode(value, { stream: true });
-        let end: number;
-        while ((end = buffer.indexOf("\n\n")) >= 0) {
-          const frame = buffer.slice(0, end);
-          buffer = buffer.slice(end + 2);
-          const data = frame.startsWith("data:") ? frame.slice(5).trim() : "";
-          if (data) await this.handleEvent(data, gen);
-          if (gen !== this.generation) return;
-        }
-        if (done) break;
+      for await (const msg of sseEvents(res.body)) {
+        if (gen !== this.generation) return; // stopped or replaced meanwhile (closing the loop cancels the stream)
+        await this.handleEvent(msg, gen);
+        if (gen !== this.generation) return;
       }
+      if (gen !== this.generation) return;
       this.streamDone = true;
       this.maybeFinish(gen);
     } catch (e) {
@@ -119,10 +127,9 @@ export class SpeechPlayer {
     }
   }
 
-  private async handleEvent(data: string, gen: number) {
-    const msg = JSON.parse(data);
+  private async handleEvent(msg: { error?: { code: string; message: string }; audio?: string }, gen: number) {
     if (msg.error) throw new ApiError(0, msg.error.code, msg.error.message);
-    if (!msg.audio) return; // the final {"done": true} line
+    if (!msg.audio) return; // the final {"done": true} event
     const ctx = this.ensureContext();
     const buffer = await ctx.decodeAudioData(base64ToBytes(msg.audio));
     if (gen !== this.generation) return;

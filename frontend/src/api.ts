@@ -1,4 +1,5 @@
 // Single API client used by every UI (browser + desktop shell).
+import { sseEvents } from "./sse";
 
 export interface Health {
   status: "ok" | "degraded" | "error";
@@ -53,12 +54,6 @@ export interface ChatMessage {
   content: string;
 }
 
-export interface ChatReply {
-  message: ChatMessage;
-  model: string;
-  stats: { total_ms?: number; tokens_per_second?: number | null };
-}
-
 /** An error response from the backend: {"error": {"code", "message"}} (or FastAPI's 422 detail). */
 export class ApiError extends Error {
   constructor(
@@ -83,12 +78,18 @@ export async function failure(res: Response): Promise<ApiError> {
   return new ApiError(res.status, "http_error", `Request failed (HTTP ${res.status}).`);
 }
 
+const unreachable = () => new ApiError(0, "network_error", "Cannot reach the JARVIS backend. Is it running?");
+
+/** True when an error came from an AbortController (a deliberate cancel, not a failure). */
+export const isAbort = (e: unknown) => e instanceof DOMException && e.name === "AbortError";
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response;
   try {
     res = await fetch(path, init);
-  } catch {
-    throw new ApiError(0, "network_error", "Cannot reach the JARVIS backend. Is it running?");
+  } catch (e) {
+    if (isAbort(e)) throw e;
+    throw unreachable();
   }
   if (!res.ok) throw await failure(res);
   return res.json();
@@ -99,16 +100,45 @@ export const fetchSttStatus = () => request<SttStatus>("/api/stt/status");
 export const fetchTtsStatus = () => request<TtsStatus>("/api/tts/status");
 
 /** Upload recorded audio as the raw request body; it is transcribed locally by the backend. */
-export const transcribeAudio = (audio: Blob) =>
+export const transcribeAudio = (audio: Blob, signal?: AbortSignal) =>
   request<Transcription>("/api/stt/transcribe", {
     method: "POST",
     headers: { "Content-Type": audio.type || "application/octet-stream" },
     body: audio,
+    signal,
   });
 
-export const sendChat = (messages: ChatMessage[]) =>
-  request<ChatReply>("/api/chat", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ messages }),
-  });
+/**
+ * Streams the reply token by token (Server-Sent Events). `onDelta` receives each piece of text as
+ * it is generated. Resolves when the reply is complete; rejects with ApiError on failure, or with an
+ * AbortError if `signal` was aborted (check with isAbort).
+ */
+export async function streamChat(
+  messages: ChatMessage[],
+  { onDelta, signal }: { onDelta: (text: string) => void; signal?: AbortSignal },
+): Promise<void> {
+  let res: Response;
+  try {
+    res = await fetch("/api/chat/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ messages }),
+      signal,
+    });
+  } catch (e) {
+    if (isAbort(e)) throw e;
+    throw unreachable();
+  }
+  if (!res.ok) throw await failure(res);
+  if (!res.body) throw new ApiError(0, "no_stream", "The browser could not read the reply stream.");
+  try {
+    for await (const ev of sseEvents(res.body)) {
+      if (ev.type === "delta") onDelta(ev.content as string);
+      else if (ev.type === "error") throw new ApiError(0, ev.error.code, ev.error.message);
+      else if (ev.type === "done") return;
+    }
+  } catch (e) {
+    if (isAbort(e) || e instanceof ApiError) throw e;
+    throw new ApiError(0, "stream_interrupted", "The reply was interrupted.");
+  }
+}

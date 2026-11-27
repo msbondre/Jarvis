@@ -3,10 +3,10 @@
 A local-first, privacy-focused personal AI assistant for Windows (desktop + web).
 All AI runs on your machine through [Ollama](https://ollama.com). No paid AI APIs, no cloud AI processing.
 
-**Status: Phase 4 of 10 – Natural Voice Output.** You can speak to JARVIS in the web UI: your voice is
-transcribed locally (faster-whisper), answered by the local Ollama model, and the answer is **spoken back**
-automatically in a natural voice (Piper), with play/pause/stop and volume/speed controls. Wake word, memory and
-automation come in later phases.
+**Status: Phase 5 of 10 – Desktop & Web Interface.** A futuristic reactor-orb interface, identical in the browser
+and in the native Windows window. Talk to JARVIS: your voice is transcribed locally (faster-whisper), the reply
+streams in live from the local Ollama model, and is **spoken back** in a natural voice (Piper). The orb shows what
+JARVIS is doing at every moment. Wake word, memory and automation come in later phases.
 
 ---
 
@@ -32,6 +32,47 @@ Frontend development with hot reload (backend must be running):
 
 Configuration: copy `.env.example` to `.env`; every setting is a `JARVIS_*` variable
 (see `backend/jarvis/core/config.py`).
+
+## The interface
+
+One React app (`frontend/`) serves both the browser and the desktop window; the desktop shell only adds a native
+window around it, so nothing is implemented twice. The backend serves the built UI at `http://127.0.0.1:8000`
+(run `npm run build` in `frontend/` after changing UI code).
+
+**Layout:** the reactor orb with state label and mic/voice controls on the left; the conversation on the right (stacked
+on narrow windows and phones). Header: connection status (click for details), History, New conversation, Settings.
+
+### Assistant states
+
+The orb, the state label and the mic button all change with **one** state, derived in `frontend/src/useAssistant.ts`:
+
+| State | When | Orb look | Mic button |
+|---|---|---|---|
+| **Idle** | Waiting for you | Slow blue breathing, calm rings | 🎤 Start |
+| **Listening** | Recording your voice | Teal, ripples, **core pulses with your microphone level**, timer | ■ Stop & send |
+| **Processing** | Transcribing, or waiting for the first word of the reply | Amber, fast spinning arc | ✕ Cancel |
+| **Responding** | The reply is streaming in (or the voice is being prepared) | Indigo, fast counter-rotating ring; text appears live with a caret | ✕ Cancel |
+| **Speaking** | JARVIS is talking | Cyan, **core pulses with the voice's loudness**; dimmed + "paused" tag when paused | 🎤 (talk over it to interrupt) |
+| **Error** | Mic denied/missing, AI model offline, voice failed, backend offline | Red, rings stop and misalign | Retry / Dismiss |
+
+Each state differs in colour **and** shape/motion **and** a text label, so it never relies on colour alone. With the
+OS "reduce motion" setting on, animations stop but the colour, shape and label differences remain.
+
+### Using it
+
+- **Talk:** click the mic (allow microphone access once), speak, click again. Or type and press Enter.
+- **Esc** cancels whatever JARVIS is doing (recording, thinking, writing, speaking). **Cancel** keeps a half-written reply, marked "stopped".
+- **Voice controls:** pause / resume / stop, volume slider, 🔊 Replay on every reply. Speed, voice and "speak replies aloud" are in **Settings**.
+- **Conversations:** **New** starts a fresh conversation (the old one stays in **History** for this session); **Clear** deletes the current one for good. Messages carry timestamps; scrolling up pauses auto-follow and shows a **Latest** button.
+- **Privacy:** conversation history lives only in this window's session storage (gone when you close it, never written to disk or sent anywhere). Settings (voice, volume, speed) are saved in the browser / desktop profile.
+- **Status:** the header pill turns green / amber / red. Amber explains what's missing (e.g. Ollama not running); red means the backend is unreachable (JARVIS retries automatically and recovers by itself).
+
+### Desktop app
+
+`scripts\run-desktop.ps1` opens a native window (pywebview + the Edge WebView2 runtime that ships with Windows 11),
+default 1240×820, minimum 760×560. It keeps a **persistent profile** in `data\webview` (git-ignored) so your
+microphone permission and settings survive restarts, and enables text selection so you can copy replies.
+Closing the window leaves a separately-started backend running.
 
 ### API
 
@@ -286,7 +327,7 @@ Phase 1 installs only 4 Python packages (fastapi, uvicorn, pydantic-settings, ht
 | 2 Core AI brain ✅ | `jarvis/brain/` + `services/ollama.py`; `/api/chat`, `/api/chat/stream`, `/api/chat/status` |
 | 3 Voice input ✅ | `services/stt.py`, `api/stt.py` (faster-whisper); mic recording + voice panel in `frontend/` |
 | 4 Voice output ✅ | `services/tts.py`, `services/speech_text.py`, `api/tts.py` (Piper); player + controls in `frontend/` |
-| 5 Interface | Real chat/voice UI in `frontend/`, WebSocket endpoint |
+| 5 Interface ✅ | Reactor-orb UI, state machine, live-streamed replies, session conversations (frontend only; backend unchanged) |
 | 6 Wake word / real-time | `jarvis/voice/wakeword.py`, streaming voice loop |
 | 7 Memory | `jarvis/memory/`, conversation/memory/reminder migrations, embeddings |
 | 8 Intelligence | `jarvis/agents/` tool registry, web search, coding helpers |
@@ -327,7 +368,12 @@ Jarvis/
 │  └─ tests/ test_health.py · test_chat.py (mocked Ollama) · test_stt.py (mocked Whisper) · test_tts.py (mocked voice + real Piper)
 ├─ frontend/               # React + TypeScript + Vite
 │  ├─ package.json · vite.config.ts · tsconfig.json · index.html
-│  └─ src/ main.tsx · App.tsx · api.ts · VoicePanel.tsx · useRecorder.ts · speech.ts (audio player) · useSpeech.ts · styles.css · vite-env.d.ts
+│  └─ src/
+│     ├─ App.tsx · main.tsx · styles.css          # shell + the whole visual design
+│     ├─ components/ Orb · Stage · Header · Conversation · Popover · icons
+│     ├─ useAssistant.ts   # THE state machine: mic -> STT -> streamed chat -> voice; derives the 6 states
+│     ├─ useConversations.ts · usePrefs.ts · useStatus.ts · useSpeech.ts · useRecorder.ts
+│     └─ api.ts · sse.ts · speech.ts (Web Audio player)
 ├─ desktop/
 │  ├─ main.py              # pywebview shell (--check for headless test)
 │  └─ requirements.txt
@@ -349,4 +395,5 @@ Jarvis/
 - **No sound**: click anywhere on the page / the mic once (browsers only allow audio after a click), check the Volume slider and "Speak replies aloud", and check `GET /api/tts/status`. If the Voice row says "off", `JARVIS_TTS_ENABLED=false`.
 - **First spoken reply is slower**: the voice loads once (≈ 1 s) and a new voice downloads once (≈ 63 MB).
 - **Voice pace / speed**: use the Speed slider (applies to the next reply) or `JARVIS_TTS_SPEED`.
-- **Desktop window**: the Phase 3 microphone flow was tested in Edge; microphone permission inside the pywebview/WebView2 desktop window has **not** been tested yet.
+- **Desktop window and the microphone**: the microphone, speech recognition and voice playback were verified inside the real desktop window with a *simulated* microphone and the permission prompt auto-accepted. The genuine WebView2 permission prompt (and your real microphone) have not been tried; if no prompt appears, check Windows Settings → Privacy → Microphone → "Let desktop apps access your microphone".
+- **Orb animation cost**: idle animates at 24 fps and costs roughly 4% renderer + 9–18% GPU-process of one core on Iris Xe; if you want it gone entirely, turn on Windows "Animation effects: off" (reduced motion).

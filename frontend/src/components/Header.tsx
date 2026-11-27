@@ -1,0 +1,190 @@
+import type { AssistantApi } from "../useAssistant";
+import type { ConversationsApi } from "../useConversations";
+import type { Prefs } from "../usePrefs";
+import type { StatusApi } from "../useStatus";
+import { HistoryIcon, PlusIcon, SlidersIcon, TrashIcon } from "./icons";
+import { Popover } from "./Popover";
+
+const CONNECTION_LABEL = { connecting: "Connecting", online: "Online", degraded: "Degraded", offline: "Offline" } as const;
+
+/** Things that aren't working, in plain words (empty when everything is fine). */
+export function systemIssues(s: StatusApi): string[] {
+  const issues: string[] = [];
+  if (!s.health) return issues;
+  if (!s.health.database.ok) issues.push("The local database has a problem.");
+  if (!s.health.ollama.ok) issues.push("The AI model server (Ollama) is not reachable – start it to get replies.");
+  else if (s.health.ollama.model_available === false)
+    issues.push(`The AI model "${s.health.ollama.model}" is not installed (ollama pull ${s.health.ollama.model}).`);
+  if (s.stt && !s.stt.installed) issues.push("Speech recognition is not installed – voice input is unavailable.");
+  if (s.tts && !s.tts.enabled) issues.push("Voice output is turned off – replies are text only.");
+  else if (s.tts && !s.tts.installed) issues.push("The voice engine is not installed – replies are text only.");
+  return issues;
+}
+
+function StatusPanel({ s }: { s: StatusApi }) {
+  const { health, stt, tts } = s;
+  const row = (name: string, value: string, ok: boolean | null) => (
+    <div className="status-row" key={name}>
+      <span>{name}</span>
+      <span className={ok === null ? "" : ok ? "ok" : "bad"}>{value}</span>
+    </div>
+  );
+  return (
+    <div className="status-panel">
+      <h3>System status</h3>
+      {s.connection === "offline" && <p className="bad small">The backend is not responding. Retrying…</p>}
+      {health && (
+        <>
+          {row("Backend", `v${health.version}`, true)}
+          {row("Database", health.database.ok ? "ok" : "error", health.database.ok)}
+          {row(
+            "AI model",
+            !health.ollama.ok ? "offline" : health.ollama.model_available === false ? "not installed" : (health.ollama.model ?? "ok"),
+            health.ollama.ok && health.ollama.model_available !== false,
+          )}
+        </>
+      )}
+      {stt && row("Speech input", stt.installed ? `${stt.model} · ${stt.device}` : "not installed", stt.installed)}
+      {tts &&
+        row(
+          "Voice output",
+          !tts.enabled ? "off" : !tts.installed ? "not installed" : tts.voice,
+          tts.enabled && tts.installed,
+        )}
+      {!health && s.connection !== "offline" && <p className="muted small">Connecting to the backend…</p>}
+    </div>
+  );
+}
+
+const ago = (t: number) => {
+  const m = Math.round((Date.now() - t) / 60000);
+  return m < 1 ? "just now" : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`;
+};
+
+export function Header({
+  status,
+  conv,
+  a,
+  prefs,
+  setPref,
+}: {
+  status: StatusApi;
+  conv: ConversationsApi;
+  a: AssistantApi;
+  prefs: Prefs;
+  setPref: <K extends keyof Prefs>(key: K, value: Prefs[K]) => void;
+}) {
+  const voices = status.tts?.voices ?? [];
+  const currentVoice = prefs.voice || status.tts?.voice || "";
+
+  return (
+    <header className="header">
+      <div className="brand">
+        <span className="brand-mark" aria-hidden="true" />
+        <div>
+          <h1>JARVIS</h1>
+          <p className="brand-sub">Local AI assistant</p>
+        </div>
+      </div>
+
+      <nav className="header-actions" aria-label="Main">
+        <Popover
+          label={CONNECTION_LABEL[status.connection]}
+          icon={<span className="conn-dot" data-conn={status.connection} aria-hidden="true" />}
+          className="conn"
+        >
+          <StatusPanel s={status} />
+        </Popover>
+
+        <Popover label="History" icon={<HistoryIcon size={18} />}>
+          {(close) => (
+            <div className="history-panel">
+              <h3>This session</h3>
+              {conv.history.length === 0 && <p className="muted small">No conversations yet.</p>}
+              <ul>
+                {conv.history.map((c) => (
+                  <li key={c.id} className={c.id === conv.current.id ? "current" : ""}>
+                    <button
+                      className="history-item"
+                      onClick={() => {
+                        a.openConversation(c.id);
+                        close();
+                      }}
+                    >
+                      <span className="history-title">{c.title}</span>
+                      <span className="muted small mono">
+                        {c.messages.length} msg · {ago(c.updatedAt)}
+                        {c.id === conv.current.id ? " · current" : ""}
+                      </span>
+                    </button>
+                    <button
+                      className="btn icon small"
+                      onClick={() => a.deleteConversation(c.id)}
+                      aria-label={`Delete conversation: ${c.title}`}
+                      title="Delete"
+                    >
+                      <TrashIcon size={15} />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              <p className="muted small">Kept only until you close this window. Nothing is saved to disk.</p>
+            </div>
+          )}
+        </Popover>
+
+        <button className="btn ghost" onClick={a.newConversation} title="Start a new conversation">
+          <PlusIcon size={18} />
+          <span className="btn-label">New</span>
+        </button>
+
+        <Popover label="Settings" icon={<SlidersIcon size={18} />}>
+          <div className="settings-panel">
+            <h3>Voice &amp; behaviour</h3>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={prefs.autoSpeak}
+                onChange={(e) => setPref("autoSpeak", e.target.checked)}
+              />
+              Speak replies aloud
+            </label>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={prefs.autoSend}
+                onChange={(e) => setPref("autoSend", e.target.checked)}
+              />
+              Send automatically after speaking
+            </label>
+            <label className="field">
+              <span>Speech speed {prefs.speed.toFixed(2)}×</span>
+              <input
+                type="range"
+                min={0.7}
+                max={1.5}
+                step={0.05}
+                value={prefs.speed}
+                onChange={(e) => setPref("speed", Number(e.target.value))}
+                aria-label="Speech speed"
+              />
+            </label>
+            {voices.length > 1 && (
+              <label className="field">
+                <span>Voice</span>
+                <select value={currentVoice} onChange={(e) => setPref("voice", e.target.value)} aria-label="Voice">
+                  {voices.map((v) => (
+                    <option key={v} value={v}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <p className="muted small">Speed and voice apply to the next reply. Esc stops JARVIS at any time.</p>
+          </div>
+        </Popover>
+      </nav>
+    </header>
+  );
+}
