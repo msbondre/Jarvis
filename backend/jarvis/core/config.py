@@ -109,6 +109,26 @@ class Settings(BaseSettings):
     reminder_toast: bool = True  # also show a Windows notification (works with no JARVIS window open)
     backup_keep: int = Field(default=3, ge=0, le=50)  # database copies kept before migrations (data/backups)
 
+    # --- Phase 8: tools, internet search, integrations ---
+    tools_enabled: bool = True  # natural-language tool use (time, system info, file search, tasks, memory, web, Google)
+    tools_disabled: list[str] = []  # tool names to switch off individually, e.g. ["files.search"]
+    tool_timeout_seconds: float = Field(default=15.0, gt=0.0)
+    files_roots: list[Path] = []  # folders local file search may look in; empty = your Documents, Desktop and Downloads
+    files_search_seconds: float = Field(default=5.0, gt=0.0)
+    files_max_results: int = Field(default=12, ge=1, le=100)
+    # Internet: "off" = never; "ask" = only after you say yes (or when you explicitly say "search the web for ...");
+    # "on" = also search by itself when a question needs current information.
+    web_search: str = Field(default="ask", pattern="^(off|ask|on)$")
+    web_providers: list[str] = ["duckduckgo", "wikipedia"]  # tried in this order; "searxng" needs JARVIS_SEARXNG_URL
+    web_timeout_seconds: float = Field(default=8.0, gt=0.0)
+    web_max_results: int = Field(default=5, ge=1, le=10)
+    web_contact: str = ""  # YOUR email/URL; Wikipedia requires a contact in the User-Agent, so it is skipped without one
+    searxng_url: str = ""  # your own SearXNG instance, e.g. http://127.0.0.1:8888
+    # Google (Calendar + Gmail read-only). Optional: create an OAuth "Desktop app" client in Google Cloud Console.
+    google_client_id: str = ""
+    google_client_secret: str = ""  # read from env/.env only; never sent to the UI or logged
+    public_base_url: str = "http://127.0.0.1:8000"  # where Google redirects back after you approve access
+
     # Built web UI served by the backend (shared by browser and desktop shell).
     frontend_dist: Path = PROJECT_ROOT / "frontend" / "dist"
     # Extra origins allowed for the Vite dev server.

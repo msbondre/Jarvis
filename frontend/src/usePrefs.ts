@@ -18,6 +18,7 @@ export interface Prefs {
   saveHistory: boolean; // keep conversations on this computer so they survive a restart
   useMemory: boolean; // let JARVIS use saved memories as context
   learning: "" | "ask" | "auto" | "off"; // what to do with facts mentioned in chat; "" = server default (ask)
+  web: "" | "off" | "ask" | "on"; // internet search: "" = server default (ask first)
   reminderSound: boolean; // play a chime when a reminder comes due
   speakReminders: boolean; // read reminders aloud
 }
@@ -34,6 +35,7 @@ const DEFAULTS: Prefs = {
   saveHistory: true,
   useMemory: true,
   learning: "",
+  web: "",
   reminderSound: true,
   speakReminders: true,
 };

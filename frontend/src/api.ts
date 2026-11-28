@@ -192,6 +192,32 @@ export interface ChatAction {
   [key: string]: unknown;
 }
 
+/** One tool JARVIS used for a reply, and how it went. `needs_confirmation` = JARVIS is waiting for your yes. */
+export interface ToolRun {
+  tool: string;
+  status: "ok" | "error" | "denied" | "unavailable" | "needs_confirmation" | "cancelled";
+  summary: string;
+  ms: number;
+}
+
+export interface Source {
+  title: string;
+  url: string;
+}
+
+export interface GoogleStatus {
+  configured: boolean;
+  authorized: boolean;
+  encrypted_at_rest: boolean;
+  error: string | null;
+}
+
+export interface Integrations {
+  web: { mode: "off" | "ask" | "on"; providers: string[]; searxng: boolean };
+  google: GoogleStatus;
+  files: { roots: string[] };
+}
+
 export interface SavedConversationSummary {
   id: string;
   title: string;
@@ -260,6 +286,10 @@ export const fetchConversation = (id: string) => request<SavedConversation>(`/ap
 export const deleteSavedConversation = (id: string) => request<{ deleted: string }>(`/api/conversations/${encodeURIComponent(id)}`, json("DELETE"));
 export const deleteAllConversations = () => request<{ deleted: number }>("/api/conversations?confirm=true", json("DELETE"));
 
+export const fetchIntegrations = () => request<Integrations>("/api/integrations");
+export const connectGoogle = () => request<{ auth_url: string }>("/api/integrations/google/connect", json("POST"));
+export const disconnectGoogle = () => request<{ disconnected: boolean }>("/api/integrations/google", json("DELETE"));
+
 export const fetchAssistantStatus = () => request<AssistantStatus>("/api/assistant");
 export const testNotification = () => request<NotificationTest>("/api/assistant/test-notification", json("POST"));
 
@@ -279,6 +309,9 @@ export interface ChatOptions {
   learning?: "ask" | "auto" | "off";
   memory?: boolean; // use saved memories as context for this reply
   save?: boolean; // save this turn to history
+  web?: "off" | "ask" | "on"; // internet search for this request (the server setting can only be tightened)
+  onTools?: (tools: ToolRun[], awaiting: string | null) => void;
+  onSources?: (sources: Source[], online: boolean) => void;
   onActions?: (actions: ChatAction[]) => void;
   onSuggestions?: (s: Suggestion[]) => void;
   onMemories?: (m: { id: number; text: string }[]) => void;
@@ -290,7 +323,7 @@ export interface ChatOptions {
  * saving a reminder; "model" = the language model) when the reply is complete; rejects with ApiError on
  * failure, or with an AbortError if `signal` was aborted (check with isAbort).
  */
-export async function streamChat(messages: ChatMessage[], o: ChatOptions): Promise<{ source: "command" | "model" }> {
+export async function streamChat(messages: ChatMessage[], o: ChatOptions): Promise<{ source: "command" | "model" | "tool" | "web" }> {
   let res: Response;
   try {
     res = await fetch("/api/chat/stream", {
@@ -303,6 +336,7 @@ export async function streamChat(messages: ChatMessage[], o: ChatOptions): Promi
         learning: o.learning,
         memory: o.memory ?? true,
         save: o.save ?? true,
+        web: o.web,
       }),
       signal: o.signal,
     });
@@ -315,11 +349,13 @@ export async function streamChat(messages: ChatMessage[], o: ChatOptions): Promi
   try {
     for await (const ev of sseEvents(res.body)) {
       if (ev.type === "delta") o.onDelta(ev.content as string);
+      else if (ev.type === "tools") o.onTools?.(ev.tools as ToolRun[], (ev.awaiting as string | null) ?? null);
+      else if (ev.type === "sources") o.onSources?.(ev.sources as Source[], !!ev.online);
       else if (ev.type === "actions") o.onActions?.(ev.actions as ChatAction[]);
       else if (ev.type === "suggestions") o.onSuggestions?.(ev.suggestions as Suggestion[]);
       else if (ev.type === "memories") o.onMemories?.(ev.memories as { id: number; text: string }[]);
       else if (ev.type === "error") throw new ApiError(0, ev.error.code, ev.error.message);
-      else if (ev.type === "done") return { source: ev.source === "command" ? "command" : "model" };
+      else if (ev.type === "done") return { source: (["command", "tool", "web"].includes(ev.source) ? ev.source : "model") as "command" | "model" | "tool" | "web" };
     }
   } catch (e) {
     if (isAbort(e) || e instanceof ApiError) throw e;

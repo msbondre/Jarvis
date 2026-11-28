@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ChatAction, Suggestion } from "./api";
+import type { ChatAction, Source, Suggestion, ToolRun } from "./api";
 
 export interface Message {
   id: string;
@@ -7,7 +7,10 @@ export interface Message {
   content: string;
   at: number; // epoch ms
   status: "done" | "streaming" | "stopped" | "error";
-  source?: "command" | "model"; // "command": JARVIS did it itself (saved a reminder, remembered something...)
+  source?: "command" | "model" | "tool" | "web"; // who produced it: JARVIS itself (command/tool), the internet (web) or the local model
+  tools?: ToolRun[]; // tools used for this reply and their outcome
+  sources?: Source[]; // links, when the answer came from the internet
+  awaiting?: "confirmation" | "clarification" | null; // JARVIS asked you a question and is waiting
   suggestions?: Suggestion[]; // facts offered for memory, not yet answered
   actions?: ChatAction[]; // things JARVIS really did (shown only when automatic)
   memories?: { id: number; text: string }[]; // memories that were given to the model for this reply

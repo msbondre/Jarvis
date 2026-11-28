@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { deleteAllConversations } from "../api";
+import { useEffect, useRef, useState } from "react";
+import { connectGoogle, deleteAllConversations, disconnectGoogle, fetchIntegrations, type Integrations } from "../api";
 import type { AssistantApi } from "../useAssistant";
 import type { useSaved } from "../useAssistantData";
 import type { ConversationsApi } from "../useConversations";
@@ -64,6 +64,89 @@ const ago = (t: number) => {
   const m = Math.round((Date.now() - t) / 60000);
   return m < 1 ? "just now" : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`;
 };
+
+/** Web search mode and the Google connection. Loaded when the Settings panel opens; never shows a token or secret. */
+function Connections({ prefs, setPref }: { prefs: Prefs; setPref: <K extends keyof Prefs>(key: K, value: Prefs[K]) => void }) {
+  const [info, setInfo] = useState<Integrations | null>(null);
+  const [link, setLink] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const poll = useRef<number | undefined>(undefined);
+  const load = () => fetchIntegrations().then(setInfo).catch(() => setInfo(null));
+
+  useEffect(() => {
+    void load();
+    return () => window.clearInterval(poll.current);
+  }, []);
+
+  const connect = async () => {
+    setError(null);
+    try {
+      const { auth_url } = await connectGoogle();
+      setLink(auth_url);
+      window.clearInterval(poll.current);
+      let tries = 0; // after you approve on Google's page, this panel notices by itself
+      poll.current = window.setInterval(async () => {
+        tries += 1;
+        const i = await fetchIntegrations().catch(() => null);
+        if (i?.google.authorized || tries > 60) {
+          window.clearInterval(poll.current);
+          if (i) setInfo(i);
+          if (i?.google.authorized) setLink(null);
+        }
+      }, 2000);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't start the sign-in.");
+    }
+  };
+
+  const serverOff = info?.web.mode === "off";
+  const g = info?.google;
+  return (
+    <>
+      <h3 className="settings-sub">Connections</h3>
+      <label className="field">
+        <span>Internet search</span>
+        <select value={serverOff ? "off" : prefs.web} onChange={(e) => setPref("web", e.target.value as Prefs["web"])} disabled={serverOff} aria-label="Internet search">
+          <option value="">Ask me first (default)</option>
+          <option value="ask">Ask me first</option>
+          <option value="on">Search by itself when needed</option>
+          <option value="off">Off, never connect</option>
+        </select>
+      </label>
+      <p className="muted small">
+        {serverOff ? "Turned off on the server (JARVIS_WEB_SEARCH=off). " : ""}Only the search phrase is sent, never your memories or chat. Answers from the web show their source links.
+      </p>
+      <div className="field">
+        <span>Google (Calendar and unread Gmail)</span>
+        {!g ? (
+          <span className="muted small">Checking…</span>
+        ) : !g.configured ? (
+          <span className="muted small">Not set up. Add your Google client in the backend settings (see the README); it is optional.</span>
+        ) : g.authorized ? (
+          <span className="row-inline">
+            <span className="ok small">Connected</span>
+            <button className="link" onClick={() => disconnectGoogle().then(load)}>
+              Disconnect
+            </button>
+          </span>
+        ) : (
+          <span className="row-inline">
+            <button className="btn small" onClick={() => void connect()}>
+              Connect Google
+            </button>
+            {link && (
+              <a className="link" href={link} target="_blank" rel="noopener noreferrer">
+                Open Google sign-in
+              </a>
+            )}
+          </span>
+        )}
+        {error && <span className="bad small">{error}</span>}
+        {g?.authorized && <span className="muted small">Adding a calendar event always asks you first. JARVIS cannot send email.</span>}
+      </div>
+    </>
+  );
+}
 
 export function Header({
   status,
@@ -265,6 +348,8 @@ export function Header({
               </select>
             </label>
             <p className="muted small">Everything is stored in a local database. Manage it in the Memory tab.</p>
+
+            <Connections prefs={prefs} setPref={setPref} />
 
             <h3 className="settings-sub">Reminders</h3>
             <label className="check">

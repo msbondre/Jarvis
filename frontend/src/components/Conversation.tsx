@@ -1,10 +1,18 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { AssistantApi } from "../useAssistant";
 import type { Message } from "../useConversations";
-import type { Suggestion } from "../api";
+import type { Suggestion, ToolRun } from "../api";
 import { ArrowDownIcon, CheckIcon, SendIcon, TrashIcon, VolumeIcon, XIcon } from "./icons";
 
 const SUGGESTIONS = ["What's the capital of France?", "Remind me to stretch in 30 minutes", "What do you remember about me?"];
+
+const safeHost = (url: string) => {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+};
 
 const time = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 const full = (at: number) => new Date(at).toLocaleString();
@@ -15,16 +23,54 @@ export interface SuggestionHandlers {
   undo: (m: Message, memoryId: number) => void;
 }
 
+const TOOL_LABEL: Record<string, string> = {
+  "datetime.now": "Clock",
+  "system.info": "System info",
+  "files.search": "File search",
+  "memory.search": "Memory",
+  "tasks.list": "Tasks",
+  "web.search": "Web search",
+  "calendar.list": "Calendar",
+  "calendar.create": "Calendar",
+  "gmail.unread": "Gmail",
+};
+const STATUS_WORD: Record<ToolRun["status"], string> = {
+  ok: "done",
+  error: "failed",
+  denied: "turned off",
+  unavailable: "unavailable",
+  needs_confirmation: "waiting for you",
+  cancelled: "cancelled",
+};
+
+function ToolChips({ tools }: { tools: ToolRun[] }) {
+  return (
+    <div className="tool-chips" aria-label="Tools used">
+      {tools.map((t, i) => (
+        <span key={i} className={`tool-chip ${t.status}`} title={`${t.tool}: ${t.summary} (${t.ms} ms)`}>
+          <span className="tool-dot" aria-hidden="true" />
+          {TOOL_LABEL[t.tool] ?? t.tool} · {STATUS_WORD[t.status]}
+          {t.status === "ok" && t.ms > 0 ? <span className="mono"> {t.ms < 1000 ? `${t.ms} ms` : `${(t.ms / 1000).toFixed(1)} s`}</span> : null}
+        </span>
+      ))}
+    </div>
+  );
+}
+
 function MessageItem({
   m,
   canSpeak,
   onReplay,
   sug,
+  waiting,
+  onAnswer,
 }: {
   m: Message;
   canSpeak: boolean;
   onReplay: (t: string) => void;
   sug: SuggestionHandlers;
+  waiting: boolean; // JARVIS's last question is open and nothing else is happening
+  onAnswer: (text: string) => void;
 }) {
   const typing = m.status === "streaming" && !m.content;
   const learned = (m.actions ?? []).filter((a) => a.type === "memory_saved" && a.auto && a.memory);
@@ -54,7 +100,35 @@ function MessageItem({
       )}
       {m.role === "assistant" && m.status === "done" && (
         <>
-          {m.source === "command" && <p className="msg-note">Done by JARVIS itself, not by the AI model.</p>}
+          {(m.source === "command" || m.source === "tool") && <p className="msg-note">Done by JARVIS itself, not by the AI model.</p>}
+          {m.source === "web" && (
+            <p className="msg-note online">
+              <span className="tag online">From the web</span> Written by the local AI from the search results below. Only your search phrase was sent.
+            </p>
+          )}
+          {m.tools && m.tools.length > 0 && <ToolChips tools={m.tools} />}
+          {m.sources && m.sources.length > 0 && (
+            <ol className="sources" aria-label="Sources">
+              {m.sources.map((s, i) => (
+                <li key={s.url}>
+                  <a href={s.url} target="_blank" rel="noopener noreferrer" title={s.url}>
+                    {s.title || s.url}
+                  </a>
+                  <span className="muted small mono"> {safeHost(s.url)}</span>
+                </li>
+              ))}
+            </ol>
+          )}
+          {m.awaiting === "confirmation" && waiting && (
+            <div className="confirm-row" role="group" aria-label="Confirm">
+              <button className="btn small primary" onClick={() => onAnswer("yes")}>
+                <CheckIcon size={13} /> Yes
+              </button>
+              <button className="btn small" onClick={() => onAnswer("no")}>
+                <XIcon size={13} /> No
+              </button>
+            </div>
+          )}
           {m.memories && m.memories.length > 0 && (
             <details className="msg-note memories-used">
               <summary>
@@ -173,7 +247,17 @@ export function Conversation({
             </div>
           </div>
         ) : (
-          messages.map((m) => <MessageItem key={m.id} m={m} canSpeak={canSpeak} onReplay={a.replay} sug={sug} />)
+          messages.map((m, i) => (
+            <MessageItem
+              key={m.id}
+              m={m}
+              canSpeak={canSpeak}
+              onReplay={a.replay}
+              sug={sug}
+              waiting={i === messages.length - 1 && idle && !sendDisabled}
+              onAnswer={a.send}
+            />
+          ))
         )}
       </div>
 

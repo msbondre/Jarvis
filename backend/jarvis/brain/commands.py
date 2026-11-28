@@ -447,3 +447,28 @@ GUARD_NOTE = (
 
 def claims_unsaved_action(reply: str) -> bool:
     return _CLAIM.search(reply) is not None
+
+
+# claims about the internet or outside accounts that the model cannot back up
+_WEB_CLAIM = re.compile(
+    r"\bi(?:'ve| have)?\s+(?:just\s+)?(?:searched|checked|looked up|browsed|googled)\b[^.\n]{0,40}\b(?:web|online|internet|google|news|website)"
+    r"|\baccording to (?:a |my |the )?(?:recent |latest |current )?(?:search|online|web|internet)"
+    r"|\b(?:search|web) results? (?:show|say|indicate|suggest)",
+    re.I,
+)
+_EXT_CLAIM = re.compile(
+    r"\bi(?:'ve| have)?\s+(?:just\s+|now\s+)?(?:sent|emailed|e-mailed|forwarded|replied)\b[^.\n]{0,50}\b(?:e-?mail|mail|message|to \w+)"
+    r"|\bi(?:'ve| have)?\s+(?:just\s+|now\s+)?(?:added|created|scheduled|booked)\b[^.\n]{0,50}\b(?:google calendar|calendar|invite)",
+    re.I,
+)
+GUARD_WEB = "\n\n(Note: I didn't search the internet for this. It comes from my built-in knowledge, which may be out of date.)"
+GUARD_EXT = "\n\n(Note: I haven't contacted any account or sent anything. JARVIS only does that when you ask directly and then confirm.)"
+
+
+def claim_kind(reply: str) -> str | None:
+    """'web' | 'external' | 'action' when the reply claims something that did not happen, else None."""
+    if _WEB_CLAIM.search(reply):
+        return "web"
+    if _EXT_CLAIM.search(reply):
+        return "external"
+    return "action" if _CLAIM.search(reply) else None

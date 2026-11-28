@@ -39,6 +39,7 @@ class ChatRequest(BaseModel):
     learning: Literal["ask", "auto", "off"] | None = Field(default=None, description="How to treat facts the user mentions; default from settings.")
     memory: bool = Field(default=True, description="Use saved memories as context for this reply.")
     save: bool = Field(default=True, description="Save this turn to history.")
+    web: Literal["off", "ask", "on"] | None = Field(default=None, description="Internet search for this request; the server setting can only be tightened, never loosened.")
 
 
 class ChatStats(BaseModel):
@@ -57,6 +58,8 @@ class ChatResponse(BaseModel):
     actions: list[dict] = []
     suggestions: list[dict] = []
     memories_used: list[dict] = []
+    tools: list[dict] = []  # tools that ran: [{"tool", "status", "summary", "ms"}]
+    sources: list[dict] = []  # links, for answers that came from the internet
 
 
 def _messages(body: ChatRequest) -> list[dict]:
@@ -71,6 +74,7 @@ def _turn(body: ChatRequest) -> dict:
         "learning": body.learning,
         "use_memory": body.memory,
         "save": body.save,
+        "web": body.web,
     }
 
 
@@ -89,12 +93,14 @@ async def chat(body: ChatRequest, request: Request) -> ChatResponse:
         actions=extra["actions"],
         suggestions=extra["suggestions"],
         memories_used=extra["memories"],
+        tools=extra["tools"],
+        sources=extra["sources"],
     )
 
 
 @router.post("/stream")
 async def chat_stream(body: ChatRequest, request: Request) -> StreamingResponse:
-    """Server-Sent Events. Each event is `data: {json}` with type delta | actions | suggestions | memories | done | error."""
+    """Server-Sent Events. Each event is `data: {json}` with type delta | actions | suggestions | memories | tools | sources | done | error."""
     stream = request.app.state.brain.respond(_messages(body), body.temperature, **_turn(body))
 
     # Pull the first event *before* answering so connection/model/validation problems

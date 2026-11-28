@@ -91,7 +91,7 @@ def test_relevant_memories_reach_the_model_and_irrelevant_ones_do_not(tmp_path):
         c.post("/api/memories", json={"text": "My sister's name is Priya"})
         c.post("/api/memories", json={"text": "I like green tea"})
         c.post("/api/memories", json={"text": "I work at a bakery on Elm Street"})
-        body = say(c, "What is my sister called?")
+        body = say(c, "Describe my sister")
     system = calls[0]["messages"][0]["content"]
     assert "Priya" in system and "green tea" not in system and "bakery" not in system  # only what is relevant
     assert [m["text"] for m in body["memories_used"]] == ["Your sister's name is Priya"]
@@ -119,7 +119,7 @@ def test_the_user_can_turn_memory_context_off_per_request(tmp_path):
     calls = []
     with make_client(tmp_path, calls) as c:
         c.post("/api/memories", json={"text": "My sister's name is Priya"})
-        say(c, "What is my sister called?", memory=False)
+        say(c, "Describe my sister", memory=False)
     assert "Priya" not in calls[0]["messages"][0]["content"]
 
 
@@ -128,7 +128,7 @@ def test_extra_prompt_blocks_are_only_added_when_the_message_needs_them(tmp_path
     with make_client(tmp_path, calls) as c:
         say(c, "Write a short story about a dragon")
         say(c, "Please set an alarm for my dentist appointment next week", conv="conv-test-0002")
-        say(c, "What day is it today?", conv="conv-test-0003")
+        say(c, "Roughly how many days are in a leap year?", conv="conv-test-0003")
     story, alarm, today = (calls[i]["messages"][0]["content"] for i in range(3))
     # an ordinary request gets the plain prompt: measured, any extra block made the small model refuse more often
     assert story == make_settings(tmp_path).system_prompt

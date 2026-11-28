@@ -3,12 +3,13 @@
 A local-first, privacy-focused personal AI assistant for Windows (desktop + web).
 All AI runs on your machine through [Ollama](https://ollama.com). No paid AI APIs, no cloud AI processing.
 
-**Status: Phase 7 of 10 – Memory & Personal Assistant.** A futuristic reactor-orb interface, identical in the browser
+**Status: Phase 8 of 10 – Advanced Intelligence & Integrations.** A futuristic reactor-orb interface, identical in the browser
 and in the native Windows window. Talk to JARVIS by clicking the mic **or hands-free: say “Hey Jarvis”** (opt-in, off
 by default). Your voice is transcribed locally (faster-whisper), the reply streams in live from the local Ollama model,
 and is **spoken back** in a natural voice (Piper). The orb shows what JARVIS is doing at every moment. **It now remembers things you ask it to (locally, in SQLite) and
-keeps your tasks and reminders**, including Windows notifications when a reminder comes due. Automation comes in later
-phases.
+keeps your tasks and reminders**, including Windows notifications when a reminder comes due. **Phase 8 adds natural-language tools** (clock, system info, local file search, tasks, memory), **optional internet
+search with source links**, and an **optional Google Calendar / Gmail (read-only) connection**, all permission-checked.
+Automation comes in later phases.
 
 ---
 
@@ -144,6 +145,64 @@ Assist / Do Not Disturb can hide it.
 and bulk deletes need an explicit confirmation on the API (`?confirm=true`). Before any schema upgrade the database is copied to
 `data\backups\` (the newest `JARVIS_BACKUP_KEEP` are kept).
 
+### Tools, internet search and integrations (Phase 8)
+
+JARVIS now understands ordinary wording and picks a **tool** itself. The tool does the work and the reply is written
+**from the tool's real result**, so JARVIS only says something worked when the operation confirmed it. (Phase 7's exact
+commands such as “remind me to …” still come first.)
+
+| You say (examples) | Tool | What happens |
+|---|---|---|
+| “What time is it?” / “what day is it” | `datetime.now` | Reads the clock |
+| “How much RAM do I have?” / “and the disk?” / “what processor is this” | `system.info` | Reads OS, CPU, RAM, disk, uptime, battery |
+| “Find my resume pdf” / “where is the budget spreadsheet” | `files.search` | Searches file **names** (never contents) in the folders you allowed |
+| “What do I have to do tomorrow?” / “anything due this week?” / “what about reminders?” | `tasks.list` | Lists your tasks and reminders |
+| “What's my sister called?” / “do you remember my favourite colour?” | `memory.search` | Answers from saved memory; if nothing is saved it says so instead of inventing |
+| “Search the web for …” / “google …” / “what's the weather today?” | `web.search` | See *Internet search* below |
+| “What's on my calendar tomorrow?” / “do I have new emails?” | `calendar.list`, `gmail.unread` | Only after you connect Google |
+| “Add lunch with Sam to my calendar tomorrow at 1 pm for 45 minutes” | `calendar.create` | **Always asks yes/no first** |
+
+**Follow-ups and questions.** “And tomorrow?”, “what about reminders?”, “and the disk?”, “and pdfs?” refer to the request right
+before them. If a detail is missing JARVIS asks (“What is the file called?”, “What day and time?”). A follow-up only ever
+refers to the *previous* turn. “What is my name?” after you said it earlier in the same chat is answered by the model from the
+conversation; the model also still gets the few relevant memories as before.
+
+**Permissions.** Every tool declares one level: `read_local`, `network`, `external_read`, `external_write`. The registry enforces
+them in one place: a switched-off or unconfigured tool says why and does nothing; `external_write` **cannot** run without your yes;
+an inferred internet search waits for your yes; a crash inside a tool becomes a plain “that failed, nothing was done”.
+`GET /api/tools` lists every tool, its level and whether it can run right now. Switch tools off with `JARVIS_TOOLS_DISABLED=["files.search"]`
+or all with `JARVIS_TOOLS_ENABLED=false`.
+
+**Internet search (off unless you allow it).** Three modes (Settings → Connections → Internet search, or `JARVIS_WEB_SEARCH`):
+**ask** (default): a question that needs current information (“who won yesterday”, “weather today”) makes JARVIS ask first
+(“Search the web for …? Only that phrase is sent”), whereas an explicit “search the web for …” goes straight ahead;
+**on**: it searches by itself when needed; **off**: never connects (the server value is a hard limit the UI cannot loosen).
+Rules that are enforced in code and covered by tests:
+- Only the **search phrase** leaves your computer: no memories, no conversation history, no personal data; a phrase that looks like a
+  password, card number or key is refused before anything is sent; the User-Agent is generic.
+- The local model writes the answer **only from the retrieved results** (titles and snippets), cites them as [1], [2], and the reply is
+  labelled **From the web** with clickable source links. Answers from the model's own knowledge are never labelled that way, and a
+  time-sensitive question answered without the internet gets a note that it may be out of date.
+- Providers are modular and tried in order (`JARVIS_WEB_PROVIDERS`): `duckduckgo` (default, no account or key), `searxng` (your own
+  instance, `JARVIS_SEARXNG_URL`), `wikipedia` (needs your own contact in `JARVIS_WEB_CONTACT`: Wikimedia refuses anonymous clients and
+  JARVIS will not invent an identity for you).
+
+**Google (optional, off until you set it up).** Calendar (read + add events) and Gmail (**read-only**: sender and subject of unread mail).
+Sending email and editing/deleting events are **not implemented**. To connect:
+1. In Google Cloud Console create a project, enable the *Google Calendar API* and *Gmail API*, configure the consent screen (add yourself as a test user) and create an
+   OAuth client of type **Desktop app**.
+2. Put its id and secret in your `.env`: `JARVIS_GOOGLE_CLIENT_ID=…` and `JARVIS_GOOGLE_CLIENT_SECRET=…` (and register the redirect
+   `http://127.0.0.1:8000/api/integrations/google/callback` if Google asks for one), then restart JARVIS.
+3. Settings → Connections → **Connect Google**, approve on Google's own page. Disconnect any time (this also revokes the token).
+
+Security: no passwords ever; OAuth 2.0 with PKCE and a one-time `state`; the refresh token is **encrypted with Windows DPAPI** (tied to your
+Windows account) before it touches `data\secrets\`; access tokens stay in memory; tokens and the client secret are never returned by the API,
+logged, or put in a prompt. **Status of this integration: implemented and tested against mocked Google endpoints only. It has NOT been run against a real
+Google account** (no credentials were available), so treat the first connection as a test.
+
+**Deferred:** sending email, editing or deleting calendar events, opening/reading files, an LLM-based tool planner (the router is deliberately
+rule-based: a 1.5B model is unreliable at choosing tools), fetching full web pages (answers use search snippets only).
+
 ### Desktop app
 
 `scripts\run-desktop.ps1` opens a native window (pywebview + the Edge WebView2 runtime that ships with Windows 11),
@@ -170,6 +229,9 @@ Closing the window leaves a separately-started backend running.
 | `GET/POST /api/tasks`, `PATCH/DELETE /api/tasks/{id}`, `POST /api/tasks/{id}/snooze`, `DELETE /api/tasks?confirm=true` | Tasks and reminders (`kind`), `due` as local ISO time, complete via `status:"done"`, snooze, clear *completed* items |
 | `GET /api/conversations`, `GET/PATCH/DELETE /api/conversations/{id}`, `DELETE /api/conversations?confirm=true` | Saved conversations |
 | `GET /api/events` | Server-Sent Events for open windows: `reminder_due`, `test_notification` |
+| `GET /api/tools` | Every tool with its permission level and whether it can run now (and why not) |
+| `GET /api/integrations`, `POST /api/integrations/google/connect`, `GET /api/integrations/google/callback`, `DELETE /api/integrations/google` | Web/Google/file-search status (never a token or secret), start the Google sign-in, OAuth redirect target, disconnect and revoke |
+| `POST /api/chat[/stream]` extras | Request field `web: off|ask|on`; stream events `tools` (what ran, outcome, ms, whether JARVIS awaits your yes) and `sources` (links; `online: true` for web answers) |
 | `GET /api/assistant`, `POST /api/assistant/test-notification` | Memory / history / scheduler / notification status; really raises a test notification and reports the result |
 | `WS /api/wake/ws[?model=…]` | The wake-word engine: send 16 kHz mono 16-bit PCM frames, receive `{"type":"wake"}` events. One listener at a time; same-site origins only. Protocol documented at the top of `backend/jarvis/api/wake.py` |
 
@@ -280,6 +342,21 @@ Logs (`data/logs/jarvis.log`) record model, message count, token counts and timi
 | `JARVIS_REMINDER_LATE_SECONDS` | `120` | Later than this counts as “overdue” when it fires |
 | `JARVIS_REMINDER_TOAST` | `true` | Raise Windows notifications |
 | `JARVIS_BACKUP_KEEP` | `3` | Database backups kept before schema upgrades |
+
+### Tools, internet and Google settings
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `JARVIS_TOOLS_ENABLED` / `JARVIS_TOOLS_DISABLED` | `true` / `[]` | Switch the tool system, or single tools (e.g. `["files.search"]`), off |
+| `JARVIS_TOOL_TIMEOUT_SECONDS` | `15` | A tool that takes longer is stopped |
+| `JARVIS_FILES_ROOTS` | your Documents, Desktop, Downloads | Folders file search may look in (JSON list) |
+| `JARVIS_FILES_SEARCH_SECONDS` / `_MAX_RESULTS` | `5` / `12` | File search time and result limits |
+| `JARVIS_WEB_SEARCH` | `ask` | `off` / `ask` / `on` (see above) |
+| `JARVIS_WEB_PROVIDERS` | `["duckduckgo","wikipedia"]` | Search providers in order; `searxng` is also available |
+| `JARVIS_WEB_TIMEOUT_SECONDS` / `_MAX_RESULTS` | `8` / `5` | Per-request timeout, results used |
+| `JARVIS_WEB_CONTACT` / `JARVIS_SEARXNG_URL` | empty | Your contact (enables Wikipedia) / your SearXNG address |
+| `JARVIS_GOOGLE_CLIENT_ID` / `_CLIENT_SECRET` | empty | Optional Google connection (secret is read from env/.env only) |
+| `JARVIS_PUBLIC_BASE_URL` | `http://127.0.0.1:8000` | Where Google redirects back to |
 
 ### Speech settings
 
@@ -446,7 +523,7 @@ Phase 1 installs only 4 Python packages (fastapi, uvicorn, pydantic-settings, ht
 | 5 Interface ✅ | Reactor-orb UI, state machine, live-streamed replies, session conversations (frontend only; backend unchanged) |
 | 6 Wake word / real-time ✅ | `services/wakeword.py`, `api/wake.py` (WebSocket); `frontend/src/wake/` (one shared microphone, endpointing, hooks) |
 | 7 Memory & assistant ✅ | `services/memory.py` · `tasks.py` · `conversations.py` · `scheduler.py` · `toast.py` · `events.py` · `timeparse.py`, `brain/facts.py` · `commands.py`, `api/assistant.py`; DB migrations 1–3; Memory / Tasks / Reminders screens |
-| 8 Intelligence | `jarvis/agents/` tool registry, web search, coding helpers |
+| 8 Intelligence ✅ | `tools/` (base, registry, builtin, web), `integrations/google.py`, `brain/router.py` + `brain/agent.py`, `api/tools.py`; chips, sources and confirmations in the UI |
 | 9 Control | `jarvis/automation/` + approval gate |
 | 10 Hardening | Packaging, performance tuning, end-to-end tests |
 
@@ -476,6 +553,11 @@ Jarvis/
 │  │  ├─ brain/commands.py # explicit commands (remember / remind / task / forget...) handled by code, with confirmations
 │  │  ├─ brain/facts.py    # pattern-based fact extraction, secret detection, FTS query building
 │  │  ├─ api/assistant.py  # memories, tasks, conversations, events (SSE), assistant status
+│  │  ├─ api/tools.py      # /api/tools, /api/integrations (+ Google OAuth callback)
+│  │  ├─ brain/router.py   # natural wording -> which tool + arguments (rules, follow-ups, clarifying questions)
+│  │  ├─ brain/agent.py    # runs the plan through the registry; confirmations; replies built from tool results
+│  │  ├─ tools/            # base.py (contract, permissions) · registry.py (enforcement) · builtin.py · web.py (providers)
+│  │  ├─ integrations/google.py  # OAuth+PKCE, DPAPI-encrypted token store, Calendar/Gmail tools
 │  │  ├─ services/memory.py · tasks.py · conversations.py   # SQLite-backed stores
 │  │  ├─ services/scheduler.py · toast.py · events.py       # reminder loop, Windows notifications, in-process event bus
 │  │  ├─ services/timeparse.py                              # "in 30 minutes", "tomorrow at 9 am"...
@@ -489,7 +571,7 @@ Jarvis/
 │  │  ├─ services/speech_text.py  # Markdown -> speakable text (code blocks, URLs, lists)
 │  │  ├─ services/wakeword.py     # wake word: streaming feature pipeline + detector on 3 ONNX models
 │  │  └─ api/wake.py              # /api/wake/status and the /api/wake/ws WebSocket
-│  └─ tests/ test_health.py · test_chat.py (mocked Ollama) · test_stt.py (mocked Whisper) · test_tts.py (mocked voice + real Piper) · test_wakeword.py (fake + real models) · test_database.py · test_memory.py · test_facts.py · test_timeparse.py · test_tasks.py · test_scheduler.py · test_commands.py · test_assistant_api.py
+│  └─ tests/ test_health.py · test_chat.py (mocked Ollama) · test_stt.py (mocked Whisper) · test_tts.py (mocked voice + real Piper) · test_wakeword.py (fake + real models) · test_database.py · test_memory.py · test_facts.py · test_timeparse.py · test_tasks.py · test_scheduler.py · test_commands.py · test_assistant_api.py · test_tools.py · test_agent_api.py
 ├─ frontend/               # React + TypeScript + Vite
 │  ├─ package.json · vite.config.ts · tsconfig.json · index.html
 │  └─ src/
@@ -509,6 +591,13 @@ Jarvis/
 ```
 
 ## Troubleshooting
+
+- **JARVIS asks before searching the web**: that is the default (`ask`). Say “search the web for …” to go straight ahead, or set Settings → Internet search → *Search by itself when needed*.
+- **“I couldn't reach any internet search provider”**: you may be offline, or DuckDuckGo changed its page (the parser reads its plain-HTML results). Try `JARVIS_WEB_PROVIDERS=["searxng"]` with your own SearXNG, and check `GET /api/tools`.
+- **Wikipedia is skipped**: it needs your own contact in `JARVIS_WEB_CONTACT` (Wikimedia blocks anonymous clients).
+- **Web answers feel thin**: JARVIS summarises search *snippets* with a small local model; open the source links for details.
+- **“Google isn't set up / isn't connected yet”**: see the Google section above; Settings → Connections shows which step is missing.
+- **File search finds nothing**: it only looks in `JARVIS_FILES_ROOTS` (default Documents, Desktop, Downloads), by file *name*, and skips `node_modules`, `.git`, `AppData` and hidden folders.
 
 - **A reminder didn't notify me**: open **Reminders** and read the notification line; press **Send test notification**. “not connected” = this window lost its link to the backend (it reconnects by itself). Windows Focus Assist / Do Not Disturb hides toasts; the in-app alert and the Reminders list still show it.
 - **“JARVIS_REMINDERS_ENABLED=false” / “Memory is turned off”**: the feature is switched off in your `.env`.

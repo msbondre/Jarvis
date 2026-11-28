@@ -15,12 +15,15 @@ from fastapi.staticfiles import StaticFiles
 
 from jarvis import __version__
 from jarvis.api import assistant, chat, health, stt, tts, wake
+from jarvis.api import tools as tools_api
+from jarvis.brain.agent import Agent
 from jarvis.brain.chat import Brain
 from jarvis.brain.commands import CommandHandler
 from jarvis.core.config import Settings, get_settings
 from jarvis.core.errors import JarvisError
 from jarvis.core.logging import setup_logging
 from jarvis.db.database import Database, init_db
+from jarvis.integrations.google import GoogleAccount, SecretStore
 from jarvis.services.conversations import ConversationStore
 from jarvis.services.events import EventBus
 from jarvis.services.memory import MemoryService
@@ -32,6 +35,7 @@ from jarvis.services.ollama import make_client as make_ollama_client
 from jarvis.services.stt import SpeechToText
 from jarvis.services.tts import TextToSpeech
 from jarvis.services.wakeword import WakeWord
+from jarvis.tools import build_registry
 
 logger = logging.getLogger("jarvis")
 
@@ -43,6 +47,8 @@ def create_app(
     tts_engine_factory: Callable[[Settings, str], Any] | None = None,
     wake_models_factory: Callable[[Settings, str], Any] | None = None,
     notifier: Any | None = None,
+    web_transport: httpx.AsyncBaseTransport | None = None,
+    google_transport: httpx.AsyncBaseTransport | None = None,
 ) -> FastAPI:
     """The optional arguments let tests substitute a mocked Ollama / speech model / voice / wake-word model;
     production leaves them None."""
@@ -68,7 +74,10 @@ def create_app(
         client = make_ollama_client(settings, ollama_transport)
         app.state.ollama_client = client
         app.state.ollama = OllamaService(client, settings)
-        app.state.brain = Brain(app.state.ollama, settings, st.memory, st.conversations, st.commands)
+        st.google = GoogleAccount(settings, SecretStore(settings.data_dir / "secrets"), google_transport)
+        st.registry = build_registry(settings)
+        st.agent = Agent(st.registry, settings, st.memory, st.tasks, st.scheduler, st.google, web_transport) if settings.tools_enabled else None
+        app.state.brain = Brain(app.state.ollama, settings, st.memory, st.conversations, st.commands, st.agent)
         app.state.stt = SpeechToText(settings, stt_model_factory)
         if settings.stt_preload:
             asyncio.create_task(asyncio.to_thread(app.state.stt.warm_up))
@@ -119,6 +128,7 @@ def create_app(
     app.include_router(tts.router, prefix="/api")
     app.include_router(wake.router, prefix="/api")
     app.include_router(assistant.router, prefix="/api")
+    app.include_router(tools_api.router, prefix="/api")
 
     # Serve the built web UI (same files power the browser and the desktop shell).
     dist = settings.frontend_dist

@@ -1,8 +1,11 @@
 """Brain: one conversational turn.
 
     user message -> (1) explicit command?  yes -> handled by code (CommandHandler), the model is not involved
-                 -> (2) otherwise: system prompt + date/time + the few relevant memories -> Ollama
-                 -> (3) honesty guard on the reply, optional fact suggestions, save to history
+                 -> (2) a request for a tool (clock, files, system, tasks, web, Google...)?  yes -> the Agent runs it and
+                        the reply is built from the tool's result; a web search is then summarised by the local model
+                        from ONLY the retrieved results, with source links
+                 -> (3) otherwise: system prompt + the few relevant memories -> Ollama
+                 -> (4) honesty guard on the reply, optional fact suggestions, save to history
 
 The client still sends the conversation so far (short-term context); long-term memory is looked up here, and only
 the handful of memories relevant to this message go into the prompt, never the whole database.
@@ -13,7 +16,9 @@ import re
 from collections.abc import AsyncIterator
 from datetime import datetime
 
-from jarvis.brain.commands import GUARD_NOTE, CommandHandler, claims_unsaved_action
+from jarvis.brain.agent import Agent, AgentTurn
+from jarvis.brain.commands import GUARD_EXT, GUARD_NOTE, GUARD_WEB, CommandHandler, claim_kind
+from jarvis.brain.router import is_time_sensitive
 from jarvis.brain.facts import extract_facts, secret_reason, words
 from jarvis.core.config import Settings
 from jarvis.core.errors import ChatValidationError, JarvisError
@@ -53,12 +58,14 @@ class Brain:
         memory: MemoryService | None = None,
         conversations: ConversationStore | None = None,
         commands: CommandHandler | None = None,
+        agent: Agent | None = None,
     ):
         self._ollama = ollama
         self._settings = settings
         self._memory = memory if settings.memory_enabled else None
         self._conversations = conversations if settings.history_enabled else None
         self._commands = commands
+        self._agent = agent if settings.tools_enabled else None
 
     # ------------------------------------------------------------------ validation
     def _validate(self, messages: list[dict]) -> None:
@@ -135,6 +142,7 @@ class Brain:
         use_memory: bool = True,
         save: bool = True,
         stream: bool = True,
+        web: str | None = None,
     ) -> AsyncIterator[dict]:
         """Yields {"type": "delta"|"actions"|"suggestions"|"memories"|"done", ...}. Raises JarvisError if Ollama fails."""
         self._validate(messages)
@@ -145,6 +153,8 @@ class Brain:
         # (1) an explicit command: answered by code, from what really happened
         cmd = self._commands.handle(user_text, conversation_id) if self._commands is not None else None
         if cmd is not None:
+            if self._agent is not None:
+                self._agent.reset_context(conversation_id)
             self._save(conv, message_id or "", "user", user_text)
             self._save(conv, reply_id or "", "assistant", cmd.reply)
             yield {"type": "delta", "content": cmd.reply}
@@ -152,9 +162,26 @@ class Brain:
             yield {"type": "done", "model": "jarvis-commands", "stats": {}, "source": "command", "message_id": reply_id}
             return
 
-        # (2) the language model, with the relevant memories
-        memories = self.relevant_memories(messages) if use_memory else []
-        prompt = [{"role": "system", "content": self.system_prompt(memories, user_text=user_text)}, *messages]
+        # (2) a tool: JARVIS does the thing (or says exactly why it couldn't) and the reply comes from the result
+        turn = await self._agent.handle(user_text, conversation_id, web, has_context=len(messages) > 1, use_memory=use_memory) if self._agent is not None else None
+        if turn is not None and turn.synthesize is None:
+            self._save(conv, message_id or "", "user", user_text)
+            self._save(conv, reply_id or "", "assistant", turn.reply + _sources_text(turn.sources))
+            yield {"type": "delta", "content": turn.reply}
+            yield {"type": "tools", "tools": turn.tools, "awaiting": turn.awaiting}
+            if turn.sources:
+                yield {"type": "sources", "sources": turn.sources, "online": turn.source == "web"}
+            yield {"type": "done", "model": "jarvis-tools", "stats": {}, "source": turn.source, "message_id": reply_id}
+            return
+
+        # (3) the language model. Ordinary chat gets the relevant memories; a web answer gets ONLY the search results
+        # and the question: no memories and no conversation history ever go with an online lookup.
+        if turn is not None:
+            memories = []
+            prompt = _web_prompt(turn)
+        else:
+            memories = self.relevant_memories(messages) if use_memory else []
+            prompt = [{"role": "system", "content": self.system_prompt(memories, user_text=user_text)}, *messages]
         parts: list[str] = []
         status, saved_user = "stopped", False  # until it finishes cleanly
         try:
@@ -162,14 +189,25 @@ class Brain:
                 if not saved_user:  # only once the model has answered, so a failed request leaves no half-conversation
                     self._save(conv, message_id or "", "user", user_text)
                     saved_user = True
+                    if turn is not None:
+                        yield {"type": "tools", "tools": turn.tools, "awaiting": None}
+                        yield {"type": "sources", "sources": turn.sources, "online": True}
                     if memories:
                         self._memory.touch([m.id for m in memories if m.slot != "name"])
                         yield {"type": "memories", "memories": [{"id": m.id, "text": m.text} for m in memories]}
+                if chunk.done and turn is not None:
+                    status = "done"
+                    parts.append(_sources_text(turn.sources))  # saved with the reply so a reloaded conversation keeps its links
+                    yield {"type": "done", "model": chunk.model, "stats": chunk.stats, "source": "web", "message_id": reply_id}
+                    return
                 if chunk.done:
                     full = "".join(parts)
-                    if claims_unsaved_action(full):
-                        parts.append(GUARD_NOTE)
-                        yield {"type": "delta", "content": GUARD_NOTE}
+                    note = {"web": GUARD_WEB, "action": GUARD_NOTE, "external": GUARD_EXT}.get(claim_kind(full) or "")
+                    if note is None and is_time_sensitive(user_text):  # a time-sensitive question answered from built-in knowledge
+                        note = _STALE_NOTE_OFF if self._web_off(web) else _STALE_NOTE
+                    if note:
+                        parts.append(note)
+                        yield {"type": "delta", "content": note}
                     status = "done"
                     suggestions, actions = self._learn(user_text, mode, conversation_id)
                     if actions:
@@ -189,6 +227,9 @@ class Brain:
             if saved_user and text:
                 self._save(conv, reply_id or "", "assistant", text, status)
 
+    def _web_off(self, requested: str | None) -> bool:
+        return self._agent is None or self._agent.effective_web_mode(requested) == "off"
+
     async def _chunks(self, prompt: list[dict], temperature: float | None, stream: bool) -> AsyncIterator[ChatChunk]:
         if stream:
             async for chunk in self._ollama.chat_stream(prompt, temperature):
@@ -200,14 +241,14 @@ class Brain:
 
     async def reply(self, messages: list[dict], temperature: float | None = None, **kw) -> tuple[ChatResult, dict]:
         """The non-streaming flavour: runs the same turn and gathers it. Returns (result, extras)."""
-        content, model, stats, extras = [], "", {}, {"actions": [], "suggestions": [], "memories": [], "source": "model"}
+        content, model, stats, extras = [], "", {}, {"actions": [], "suggestions": [], "memories": [], "tools": [], "sources": [], "source": "model"}
         async for ev in self.respond(messages, temperature, stream=False, **kw):
             t = ev["type"]
             if t == "delta":
                 content.append(ev["content"])
             elif t == "done":
                 model, stats, extras["source"] = ev["model"], ev["stats"], ev["source"]
-            elif t in ("actions", "suggestions", "memories"):
+            elif t in ("actions", "suggestions", "memories", "tools", "sources"):
                 extras[t] = ev[t]
         return ChatResult("".join(content), model, stats), extras
 
@@ -239,3 +280,32 @@ class Brain:
                 }
             )
         return suggestions, actions
+
+
+_STALE_NOTE = (
+    "\n\n(Note: this comes from my built-in knowledge, which may be out of date, and I didn't check the internet. "
+    "Say \"search the web for ...\" if you want current information.)"
+)
+_STALE_NOTE_OFF = (
+    "\n\n(Note: this comes from my built-in knowledge, which may be out of date. Internet search is turned off, "
+    "so I can't check current information. You can turn it on in Settings.)"
+)
+
+WEB_SYSTEM = (
+    "You are JARVIS. Answer the user's question using ONLY the numbered web search results below, which were retrieved "
+    "from the internet just now. Be concise (2 to 4 sentences) and cite the results you use like [1]. If the results do "
+    "not contain the answer, say so plainly. Do not add facts that are not in the results."
+)
+
+
+def _web_prompt(turn: AgentTurn) -> list[dict]:
+    hits = turn.synthesize["hits"]  # type: ignore[index]
+    block = "\n\n".join(f"[{i}] {h['title']}\n{h['snippet'][:400]}" for i, h in enumerate(hits, 1))
+    return [
+        {"role": "system", "content": f"{WEB_SYSTEM}\n\nWeb results:\n{block}"},
+        {"role": "user", "content": turn.synthesize["query"]},  # type: ignore[index]
+    ]
+
+
+def _sources_text(sources: list[dict]) -> str:
+    return ("\n\nSources:\n" + "\n".join(f"{i}. {s['title']} - {s['url']}" for i, s in enumerate(sources, 1))) if sources else ""
