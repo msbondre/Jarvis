@@ -93,6 +93,22 @@ class Settings(BaseSettings):
     wake_silence_seconds: float = Field(default=1.2, ge=0.4, le=5.0)  # this much silence ends the command
     wake_max_command_seconds: float = Field(default=20.0, ge=3.0, le=120.0)
 
+    # Memory & personal assistant (everything is stored in the local SQLite file under data/)
+    memory_enabled: bool = True  # False = JARVIS behaves exactly as before Phase 7 (no memory, no tasks, no history)
+    history_enabled: bool = True  # save conversations so they survive a restart (the user can delete them any time)
+    # How JARVIS treats personal facts it notices in conversation: ask = suggest and wait for a click (default),
+    # auto = save automatically (never sensitive ones), off = never look for facts. "Remember that ..." always saves.
+    memory_learning: str = "ask"
+    memory_context_limit: int = Field(default=5, ge=0, le=20)  # at most this many memories are given to the model
+    memory_context_chars: int = Field(default=900, ge=0, le=5000)  # ...and at most this many characters of them
+    memory_max_items: int = Field(default=2000, ge=1)
+    memory_max_text_chars: int = Field(default=500, ge=20, le=5000)
+    reminders_enabled: bool = True  # the background scheduler that fires due reminders
+    reminder_poll_seconds: float = Field(default=10.0, ge=0.2, le=300.0)
+    reminder_late_seconds: float = Field(default=120.0, ge=0.0)  # a reminder this overdue when it fires is flagged "late"
+    reminder_toast: bool = True  # also show a Windows notification (works with no JARVIS window open)
+    backup_keep: int = Field(default=3, ge=0, le=50)  # database copies kept before migrations (data/backups)
+
     # Built web UI served by the backend (shared by browser and desktop shell).
     frontend_dist: Path = PROJECT_ROOT / "frontend" / "dist"
     # Extra origins allowed for the Vite dev server.

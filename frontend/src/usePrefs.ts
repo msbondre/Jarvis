@@ -14,6 +14,12 @@ export interface Prefs {
   wakeAck: "" | "chime" | "voice" | "none"; // "" = server default
   wakeTimeout: number; // seconds to wait for the command after the wake word; 0 = server default
   wakeBargeIn: "" | "on" | "off"; // may the wake word interrupt JARVIS while it speaks; "" = server default
+  // Memory & assistant (Phase 7)
+  saveHistory: boolean; // keep conversations on this computer so they survive a restart
+  useMemory: boolean; // let JARVIS use saved memories as context
+  learning: "" | "ask" | "auto" | "off"; // what to do with facts mentioned in chat; "" = server default (ask)
+  reminderSound: boolean; // play a chime when a reminder comes due
+  speakReminders: boolean; // read reminders aloud
 }
 const DEFAULTS: Prefs = {
   autoSpeak: true,
@@ -25,6 +31,11 @@ const DEFAULTS: Prefs = {
   wakeAck: "",
   wakeTimeout: 0,
   wakeBargeIn: "",
+  saveHistory: true,
+  useMemory: true,
+  learning: "",
+  reminderSound: true,
+  speakReminders: true,
 };
 
 function load(): Prefs {

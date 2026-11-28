@@ -14,12 +14,19 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from jarvis import __version__
-from jarvis.api import chat, health, stt, tts, wake
+from jarvis.api import assistant, chat, health, stt, tts, wake
 from jarvis.brain.chat import Brain
+from jarvis.brain.commands import CommandHandler
 from jarvis.core.config import Settings, get_settings
 from jarvis.core.errors import JarvisError
 from jarvis.core.logging import setup_logging
-from jarvis.db.database import init_db
+from jarvis.db.database import Database, init_db
+from jarvis.services.conversations import ConversationStore
+from jarvis.services.events import EventBus
+from jarvis.services.memory import MemoryService
+from jarvis.services.scheduler import ReminderScheduler
+from jarvis.services.tasks import TaskService
+from jarvis.services.toast import WindowsToaster
 from jarvis.services.ollama import OllamaService
 from jarvis.services.ollama import make_client as make_ollama_client
 from jarvis.services.stt import SpeechToText
@@ -34,7 +41,8 @@ def create_app(
     ollama_transport: httpx.AsyncBaseTransport | None = None,
     stt_model_factory: Callable[[Settings], Any] | None = None,
     tts_engine_factory: Callable[[Settings, str], Any] | None = None,
-    wake_models_factory: Callable[[Settings], Any] | None = None,
+    wake_models_factory: Callable[[Settings, str], Any] | None = None,
+    notifier: Any | None = None,
 ) -> FastAPI:
     """The optional arguments let tests substitute a mocked Ollama / speech model / voice / wake-word model;
     production leaves them None."""
@@ -44,11 +52,23 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.started_at = time.time()
-        version = init_db(settings.database_path)
+        version = init_db(settings.database_path, settings.backup_keep)
+        db = Database(settings.database_path)
+        st = app.state
+        st.memory = MemoryService(db, settings) if settings.memory_enabled else None
+        st.tasks = TaskService(db) if settings.reminders_enabled else None
+        st.conversations = ConversationStore(db) if settings.history_enabled else None
+        st.bus = EventBus()
+        st.toaster = notifier if notifier is not None else WindowsToaster(enabled=settings.reminder_toast)
+        st.scheduler = (
+            ReminderScheduler(st.tasks, st.bus, st.toaster, settings.reminder_poll_seconds, settings.reminder_late_seconds) if st.tasks else None
+        )
+        st.commands = CommandHandler(st.memory, st.tasks, st.scheduler, settings.memory_enabled, settings.reminders_enabled)
+        scheduler_task = asyncio.create_task(st.scheduler.run()) if st.scheduler else None
         client = make_ollama_client(settings, ollama_transport)
         app.state.ollama_client = client
         app.state.ollama = OllamaService(client, settings)
-        app.state.brain = Brain(app.state.ollama, settings)
+        app.state.brain = Brain(app.state.ollama, settings, st.memory, st.conversations, st.commands)
         app.state.stt = SpeechToText(settings, stt_model_factory)
         if settings.stt_preload:
             asyncio.create_task(asyncio.to_thread(app.state.stt.warm_up))
@@ -70,6 +90,12 @@ def create_app(
         else:
             logger.info("Ollama ready, model '%s' available", settings.ollama_model)
         yield
+        if scheduler_task is not None:
+            scheduler_task.cancel()
+            try:
+                await scheduler_task
+            except asyncio.CancelledError:
+                pass
         await client.aclose()
         logger.info("%s stopped", settings.app_name)
 
@@ -92,6 +118,7 @@ def create_app(
     app.include_router(stt.router, prefix="/api")
     app.include_router(tts.router, prefix="/api")
     app.include_router(wake.router, prefix="/api")
+    app.include_router(assistant.router, prefix="/api")
 
     # Serve the built web UI (same files power the browser and the desktop shell).
     dist = settings.frontend_dist

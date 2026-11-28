@@ -1,15 +1,33 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { AssistantApi } from "../useAssistant";
 import type { Message } from "../useConversations";
-import { ArrowDownIcon, SendIcon, TrashIcon, VolumeIcon } from "./icons";
+import type { Suggestion } from "../api";
+import { ArrowDownIcon, CheckIcon, SendIcon, TrashIcon, VolumeIcon, XIcon } from "./icons";
 
-const SUGGESTIONS = ["What's the capital of France?", "Explain how a black hole forms, briefly.", "Tell me a short joke."];
+const SUGGESTIONS = ["What's the capital of France?", "Remind me to stretch in 30 minutes", "What do you remember about me?"];
 
 const time = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 const full = (at: number) => new Date(at).toLocaleString();
 
-function MessageItem({ m, canSpeak, onReplay }: { m: Message; canSpeak: boolean; onReplay: (t: string) => void }) {
+export interface SuggestionHandlers {
+  accept: (m: Message, s: Suggestion) => void;
+  dismiss: (m: Message, s: Suggestion) => void;
+  undo: (m: Message, memoryId: number) => void;
+}
+
+function MessageItem({
+  m,
+  canSpeak,
+  onReplay,
+  sug,
+}: {
+  m: Message;
+  canSpeak: boolean;
+  onReplay: (t: string) => void;
+  sug: SuggestionHandlers;
+}) {
   const typing = m.status === "streaming" && !m.content;
+  const learned = (m.actions ?? []).filter((a) => a.type === "memory_saved" && a.auto && a.memory);
   return (
     <article className={`msg ${m.role} ${m.status}`} aria-label={m.role === "user" ? "You" : "JARVIS"}>
       <header className="msg-head">
@@ -34,6 +52,46 @@ function MessageItem({ m, canSpeak, onReplay }: { m: Message; canSpeak: boolean;
       ) : (
         <p className="msg-text">{m.content}</p>
       )}
+      {m.role === "assistant" && m.status === "done" && (
+        <>
+          {m.source === "command" && <p className="msg-note">Done by JARVIS itself, not by the AI model.</p>}
+          {m.memories && m.memories.length > 0 && (
+            <details className="msg-note memories-used">
+              <summary>
+                Used {m.memories.length} saved {m.memories.length === 1 ? "memory" : "memories"}
+              </summary>
+              <ul>
+                {m.memories.map((x) => (
+                  <li key={x.id}>{x.text}</li>
+                ))}
+              </ul>
+            </details>
+          )}
+          {learned.map((a) => (
+            <p className="msg-note learned" key={a.memory!.id}>
+              <CheckIcon size={13} /> Remembered automatically: “{a.memory!.text}”
+              <button className="link" onClick={() => sug.undo(m, a.memory!.id)}>
+                Undo
+              </button>
+            </p>
+          ))}
+          {(m.suggestions ?? []).map((s) => (
+            <div className="suggest" key={s.text}>
+              <span className="suggest-text">
+                {s.status === "update" ? "Update memory" : "Remember"}: <strong>“{s.text}”</strong>
+                {s.status === "update" && s.previous && <span className="muted small"> (was “{s.previous}”)</span>}
+                {s.sensitive && <span className="tag"> sensitive</span>}
+              </span>
+              <button className="btn small primary" onClick={() => sug.accept(m, s)}>
+                <CheckIcon size={13} /> {s.status === "update" ? "Update" : "Remember"}
+              </button>
+              <button className="btn small" onClick={() => sug.dismiss(m, s)} aria-label="No thanks" title="No thanks">
+                <XIcon size={13} />
+              </button>
+            </div>
+          ))}
+        </>
+      )}
     </article>
   );
 }
@@ -43,11 +101,13 @@ export function Conversation({
   messages,
   canSpeak,
   sendDisabled,
+  sug,
 }: {
   a: AssistantApi;
   messages: Message[];
   canSpeak: boolean;
   sendDisabled: boolean;
+  sug: SuggestionHandlers;
 }) {
   const log = useRef<HTMLDivElement>(null);
   const stick = useRef(true); // follow new text unless the user scrolled up to read history
@@ -113,7 +173,7 @@ export function Conversation({
             </div>
           </div>
         ) : (
-          messages.map((m) => <MessageItem key={m.id} m={m} canSpeak={canSpeak} onReplay={a.replay} />)
+          messages.map((m) => <MessageItem key={m.id} m={m} canSpeak={canSpeak} onReplay={a.replay} sug={sug} />)
         )}
       </div>
 

@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, isAbort, streamChat, transcribeAudio, type ChatMessage, type WakeStatus } from "./api";
-import type { ConversationsApi, Message } from "./useConversations";
+import {
+  ApiError,
+  deleteSavedConversation,
+  fetchConversation,
+  isAbort,
+  streamChat,
+  transcribeAudio,
+  type ChatMessage,
+  type WakeStatus,
+} from "./api";
+import type { Conversation, ConversationsApi, Message } from "./useConversations";
 import { uid } from "./useConversations";
 import type { Prefs } from "./usePrefs";
 import { useRecorder } from "./useRecorder";
@@ -43,7 +52,14 @@ const toApi = (messages: Message[]): ChatMessage[] =>
  * reply -> voice. It owns the conversation flow and derives ONE state that the whole UI, and the orb in
  * particular, renders.
  */
-export function useAssistant(conv: ConversationsApi, speech: SpeechApi, prefs: Prefs, wakeStatus: WakeStatus | null) {
+export function useAssistant(
+  conv: ConversationsApi,
+  speech: SpeechApi,
+  prefs: Prefs,
+  wakeStatus: WakeStatus | null,
+  /** Called after a turn that may have changed memories, tasks or saved history, so the other screens reload. */
+  onDataChanged: () => void = () => {},
+) {
   const [phase, setPhase] = useState<Phase>("idle");
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -56,6 +72,8 @@ export function useAssistant(conv: ConversationsApi, speech: SpeechApi, prefs: P
   speechRef.current = speech;
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;
+  const changedRef = useRef(onDataChanged);
+  changedRef.current = onDataChanged;
 
   const abort = useRef<AbortController | null>(null);
   const epoch = useRef(0); // bumped on cancel / new conversation so late results are ignored
@@ -79,9 +97,27 @@ export function useAssistant(conv: ConversationsApi, speech: SpeechApi, prefs: P
 
     let reply = "";
     writing.current = { id: botMsg.id, text: "" };
+    const p = prefsRef.current;
     try {
-      await streamChat(history, {
+      const { source } = await streamChat(history, {
         signal: ctrl.signal,
+        conversationId: convRef.current.current.id,
+        messageId: userMsg.id,
+        learning: p.learning || undefined,
+        memory: p.useMemory,
+        save: p.saveHistory,
+        onActions: (actions) => {
+          if (epoch.current !== myEpoch) return;
+          convRef.current.patch(botMsg.id, { actions });
+        },
+        onSuggestions: (suggestions) => {
+          if (epoch.current !== myEpoch) return;
+          convRef.current.patch(botMsg.id, { suggestions });
+        },
+        onMemories: (memories) => {
+          if (epoch.current !== myEpoch) return;
+          convRef.current.patch(botMsg.id, { memories });
+        },
         onDelta: (d) => {
           if (epoch.current !== myEpoch) return;
           reply += d;
@@ -92,8 +128,9 @@ export function useAssistant(conv: ConversationsApi, speech: SpeechApi, prefs: P
       });
       if (epoch.current !== myEpoch) return;
       writing.current = null;
-      convRef.current.patch(botMsg.id, { content: reply, status: "done", at: Date.now() });
+      convRef.current.patch(botMsg.id, { content: reply, status: "done", at: Date.now(), source });
       setPhase("idle");
+      changedRef.current(); // a command may have saved a memory / reminder; the turn is now in History
       // The text is always shown first; then spoken (if voice output is on and available).
       if (reply.trim() && speechRef.current.shouldAutoSpeak()) speechRef.current.speak(reply);
     } catch (e) {
@@ -248,7 +285,10 @@ export function useAssistant(conv: ConversationsApi, speech: SpeechApi, prefs: P
     cancel();
     clearMessages();
     setDraft("");
+    const id = convRef.current.current.id;
     convRef.current.clearCurrent();
+    // "Clear" means gone, so the saved copy goes too (a 404 just means it was never saved).
+    void deleteSavedConversation(id).catch(() => {}).finally(() => changedRef.current());
   }, [cancel, clearMessages]);
 
   const openConversation = useCallback(
@@ -261,10 +301,48 @@ export function useAssistant(conv: ConversationsApi, speech: SpeechApi, prefs: P
     [cancel, clearMessages],
   );
 
+  /** Open a conversation that is saved on this computer but not loaded in this window. */
+  const openSaved = useCallback(
+    async (id: string) => {
+      cancel();
+      clearMessages();
+      setDraft("");
+      if (convRef.current.history.some((c) => c.id === id)) {
+        convRef.current.open(id);
+        return;
+      }
+      try {
+        const saved = await fetchConversation(id);
+        const c: Conversation = {
+          id: saved.id,
+          title: saved.title,
+          updatedAt: Date.now(),
+          messages: saved.messages.map((m) => ({
+            id: m.id,
+            role: m.role,
+            content: m.content,
+            at: Date.parse(m.created_at) || Date.now(),
+            status: m.status,
+          })),
+        };
+        convRef.current.importConversation(c);
+      } catch (e) {
+        setError(describeError(e));
+      }
+    },
+    [cancel, clearMessages],
+  );
+
   const deleteConversation = useCallback(
-    (id: string) => {
+    async (id: string) => {
       if (id === convRef.current.current.id) cancel();
       convRef.current.deleteConversation(id);
+      try {
+        await deleteSavedConversation(id);
+      } catch (e) {
+        if (!(e instanceof ApiError && e.status === 404)) setError(describeError(e));
+      }
+      changedRef.current();
     },
     [cancel],
   );
@@ -385,6 +463,7 @@ export function useAssistant(conv: ConversationsApi, speech: SpeechApi, prefs: P
     newConversation,
     clearConversation,
     openConversation,
+    openSaved,
     deleteConversation,
     dismissError,
     dismissNotice: () => setNotice(null),

@@ -132,22 +132,179 @@ export const transcribeAudio = (audio: Blob, signal?: AbortSignal) =>
     signal,
   });
 
+// ===================================================================== Phase 7: memory, tasks, history
+export type MemoryCategory = "personal" | "preference" | "work" | "relationship" | "health" | "note";
+export const MEMORY_CATEGORIES: MemoryCategory[] = ["personal", "preference", "work", "relationship", "health", "note"];
+
+export interface MemoryItem {
+  id: number;
+  text: string;
+  category: MemoryCategory;
+  slot: string | null;
+  source: "explicit" | "suggested" | "auto" | "manual";
+  previous_text: string | null;
+  created_at: string;
+  updated_at: string;
+  last_used_at: string | null;
+  use_count: number;
+}
+
+export interface TaskItem {
+  id: number;
+  kind: "task" | "reminder";
+  title: string;
+  notes: string;
+  status: "open" | "done";
+  due_at: string | null; // UTC, "YYYY-MM-DDTHH:MM:SSZ"
+  remind_at: string | null;
+  notified_at: string | null;
+  notify: boolean;
+  created_at: string;
+  updated_at: string;
+  completed_at: string | null;
+  overdue: boolean;
+}
+
+export interface TaskCounts {
+  tasks_open: number;
+  tasks_done: number;
+  reminders_open: number;
+  reminders_done: number;
+  overdue: number;
+}
+
+/** A fact JARVIS noticed in a message and is offering to remember. Nothing is saved until the user agrees. */
+export interface Suggestion {
+  text: string;
+  category: MemoryCategory;
+  sensitive: boolean;
+  status: "new" | "update";
+  previous: string | null;
+}
+
+/** Something JARVIS really did this turn (reported by the server after the database call succeeded). */
+export interface ChatAction {
+  type: string;
+  auto?: boolean;
+  status?: string;
+  memory?: MemoryItem;
+  task?: TaskItem;
+  [key: string]: unknown;
+}
+
+export interface SavedConversationSummary {
+  id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+  message_count: number;
+}
+
+export interface SavedConversation {
+  id: string;
+  title: string;
+  messages: { id: string; role: "user" | "assistant"; content: string; status: "done" | "stopped" | "error"; created_at: string }[];
+}
+
+export interface AssistantStatus {
+  memory: { enabled: boolean; count: number; learning: "ask" | "auto" | "off" };
+  history: { enabled: boolean; count: number };
+  tasks: { enabled: boolean; counts: TaskCounts | null };
+  scheduler: { running: boolean; poll_seconds: number; fired_total: number; last_tick: string | null; open_windows: number };
+  notifications: {
+    windows: { supported: boolean; enabled: boolean; last_result: { ok: boolean | null; at: number | null; error: string | null } };
+    in_app: boolean;
+  };
+}
+
+export interface NotificationTest {
+  in_app: { windows_reached: number };
+  windows: { attempted: boolean; ok: boolean | null; error: string | null; supported: boolean };
+}
+
+const json = (method: string, body?: unknown): RequestInit => ({
+  method,
+  headers: { "Content-Type": "application/json" },
+  body: body === undefined ? undefined : JSON.stringify(body),
+});
+
+export const fetchMemories = () => request<{ items: MemoryItem[]; count: number }>("/api/memories?limit=1000");
+export const addMemory = (text: string, o: { category?: MemoryCategory; source?: "manual" | "suggested"; allowSensitive?: boolean } = {}) =>
+  request<{ status: "created" | "updated" | "duplicate"; memory: MemoryItem; previous: string | null }>(
+    "/api/memories",
+    json("POST", { text, category: o.category, source: o.source ?? "manual", allow_sensitive: o.allowSensitive ?? false }),
+  );
+export const editMemory = (id: number, patch: { text?: string; category?: MemoryCategory; allowSensitive?: boolean }) =>
+  request<MemoryItem>(`/api/memories/${id}`, json("PATCH", { text: patch.text, category: patch.category, allow_sensitive: patch.allowSensitive ?? false }));
+export const deleteMemory = (id: number) => request<{ deleted: MemoryItem }>(`/api/memories/${id}`, json("DELETE"));
+export const deleteAllMemories = () => request<{ deleted: number }>("/api/memories?confirm=true", json("DELETE"));
+export const exportMemories = () => request<{ exported_at: string; memories: MemoryItem[] }>("/api/memories/export");
+
+export const fetchTasks = () => request<{ items: TaskItem[]; counts: TaskCounts }>("/api/tasks?limit=1000");
+export interface TaskInput {
+  kind: "task" | "reminder";
+  title: string;
+  notes?: string;
+  due?: string | null; // "YYYY-MM-DDTHH:MM" local time, or ISO with offset
+  notify?: boolean;
+}
+export const addTask = (t: TaskInput) => request<TaskItem>("/api/tasks", json("POST", t));
+export const editTask = (id: number, patch: Partial<Omit<TaskInput, "kind">> & { status?: "open" | "done" }) =>
+  request<TaskItem>(`/api/tasks/${id}`, json("PATCH", patch));
+export const snoozeTask = (id: number, minutes: number) => request<TaskItem>(`/api/tasks/${id}/snooze`, json("POST", { minutes }));
+export const deleteTask = (id: number) => request<{ deleted: TaskItem }>(`/api/tasks/${id}`, json("DELETE"));
+export const clearCompleted = (kind: "task" | "reminder") => request<{ deleted: number }>(`/api/tasks?confirm=true&kind=${kind}`, json("DELETE"));
+
+export const fetchConversations = () => request<{ enabled: boolean; items: SavedConversationSummary[] }>("/api/conversations");
+export const fetchConversation = (id: string) => request<SavedConversation>(`/api/conversations/${encodeURIComponent(id)}`);
+export const deleteSavedConversation = (id: string) => request<{ deleted: string }>(`/api/conversations/${encodeURIComponent(id)}`, json("DELETE"));
+export const deleteAllConversations = () => request<{ deleted: number }>("/api/conversations?confirm=true", json("DELETE"));
+
+export const fetchAssistantStatus = () => request<AssistantStatus>("/api/assistant");
+export const testNotification = () => request<NotificationTest>("/api/assistant/test-notification", json("POST"));
+
+/** Events pushed by the server to open windows (reminders that came due). Resolves when the stream ends. */
+export async function listenEvents(onEvent: (e: { type: string; [k: string]: any }) => void, signal: AbortSignal): Promise<void> {
+  const res = await fetch("/api/events", { signal, headers: { Accept: "text/event-stream" } });
+  if (!res.ok || !res.body) throw new ApiError(res.status, "events_unavailable", "Live events are unavailable.");
+  for await (const ev of sseEvents(res.body)) onEvent(ev);
+}
+
+// ===================================================================== chat (streaming)
+export interface ChatOptions {
+  onDelta: (text: string) => void;
+  signal?: AbortSignal;
+  conversationId?: string;
+  messageId?: string;
+  learning?: "ask" | "auto" | "off";
+  memory?: boolean; // use saved memories as context for this reply
+  save?: boolean; // save this turn to history
+  onActions?: (actions: ChatAction[]) => void;
+  onSuggestions?: (s: Suggestion[]) => void;
+  onMemories?: (m: { id: number; text: string }[]) => void;
+}
+
 /**
  * Streams the reply token by token (Server-Sent Events). `onDelta` receives each piece of text as
- * it is generated. Resolves when the reply is complete; rejects with ApiError on failure, or with an
- * AbortError if `signal` was aborted (check with isAbort).
+ * it is generated. Resolves with where the answer came from ("command" = JARVIS handled it itself, such as
+ * saving a reminder; "model" = the language model) when the reply is complete; rejects with ApiError on
+ * failure, or with an AbortError if `signal` was aborted (check with isAbort).
  */
-export async function streamChat(
-  messages: ChatMessage[],
-  { onDelta, signal }: { onDelta: (text: string) => void; signal?: AbortSignal },
-): Promise<void> {
+export async function streamChat(messages: ChatMessage[], o: ChatOptions): Promise<{ source: "command" | "model" }> {
   let res: Response;
   try {
     res = await fetch("/api/chat/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ messages }),
-      signal,
+      body: JSON.stringify({
+        messages,
+        conversation_id: o.conversationId,
+        message_id: o.messageId,
+        learning: o.learning,
+        memory: o.memory ?? true,
+        save: o.save ?? true,
+      }),
+      signal: o.signal,
     });
   } catch (e) {
     if (isAbort(e)) throw e;
@@ -157,12 +314,16 @@ export async function streamChat(
   if (!res.body) throw new ApiError(0, "no_stream", "The browser could not read the reply stream.");
   try {
     for await (const ev of sseEvents(res.body)) {
-      if (ev.type === "delta") onDelta(ev.content as string);
+      if (ev.type === "delta") o.onDelta(ev.content as string);
+      else if (ev.type === "actions") o.onActions?.(ev.actions as ChatAction[]);
+      else if (ev.type === "suggestions") o.onSuggestions?.(ev.suggestions as Suggestion[]);
+      else if (ev.type === "memories") o.onMemories?.(ev.memories as { id: number; text: string }[]);
       else if (ev.type === "error") throw new ApiError(0, ev.error.code, ev.error.message);
-      else if (ev.type === "done") return;
+      else if (ev.type === "done") return { source: ev.source === "command" ? "command" : "model" };
     }
   } catch (e) {
     if (isAbort(e) || e instanceof ApiError) throw e;
     throw new ApiError(0, "stream_interrupted", "The reply was interrupted.");
   }
+  throw new ApiError(0, "stream_interrupted", "The reply was interrupted.");
 }

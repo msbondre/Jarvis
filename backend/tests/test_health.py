@@ -32,4 +32,4 @@ def test_database_created_and_versioned(tmp_path):
     with make_client(tmp_path, "http://127.0.0.1:9") as client:
         body = client.get("/api/health").json()
     assert (tmp_path / "jarvis.db").exists()
-    assert body["database"]["schema_version"] == 0
+    assert body["database"]["schema_version"] == 3

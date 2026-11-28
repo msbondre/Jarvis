@@ -1,7 +1,11 @@
+import { useState } from "react";
+import { deleteAllConversations } from "../api";
 import type { AssistantApi } from "../useAssistant";
+import type { useSaved } from "../useAssistantData";
 import type { ConversationsApi } from "../useConversations";
 import type { Prefs } from "../usePrefs";
 import type { StatusApi } from "../useStatus";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { HistoryIcon, PlusIcon, SlidersIcon, TrashIcon } from "./icons";
 import { Popover } from "./Popover";
 
@@ -67,15 +71,39 @@ export function Header({
   a,
   prefs,
   setPref,
+  saved,
 }: {
   status: StatusApi;
   conv: ConversationsApi;
   a: AssistantApi;
   prefs: Prefs;
   setPref: <K extends keyof Prefs>(key: K, value: Prefs[K]) => void;
+  saved: ReturnType<typeof useSaved>;
 }) {
   const voices = status.tts?.voices ?? [];
   const currentVoice = prefs.voice || status.tts?.voice || "";
+  const [ask, setAsk] = useState<{ id: string; title: string } | "all" | null>(null);
+  const [busy, setBusy] = useState(false);
+  const localIds = new Set(conv.history.map((c) => c.id));
+  const savedOnly = saved.items.filter((c) => !localIds.has(c.id));
+  const persisted = saved.enabled && prefs.saveHistory;
+
+  const confirmDelete = async () => {
+    if (!ask) return;
+    setBusy(true);
+    try {
+      if (ask === "all") {
+        await deleteAllConversations();
+        for (const c of conv.history) await a.deleteConversation(c.id);
+      } else {
+        await a.deleteConversation(ask.id);
+      }
+      await saved.refresh();
+    } finally {
+      setBusy(false);
+      setAsk(null);
+    }
+  };
 
   return (
     <header className="header">
@@ -111,8 +139,8 @@ export function Header({
         <Popover label="History" icon={<HistoryIcon size={18} />}>
           {(close) => (
             <div className="history-panel">
-              <h3>This session</h3>
-              {conv.history.length === 0 && <p className="muted small">No conversations yet.</p>}
+              <h3>Conversations</h3>
+              {conv.history.length === 0 && savedOnly.length === 0 && <p className="muted small">No conversations yet.</p>}
               <ul>
                 {conv.history.map((c) => (
                   <li key={c.id} className={c.id === conv.current.id ? "current" : ""}>
@@ -129,18 +157,41 @@ export function Header({
                         {c.id === conv.current.id ? " · current" : ""}
                       </span>
                     </button>
+                    <button className="btn icon small" onClick={() => setAsk({ id: c.id, title: c.title })} aria-label={`Delete conversation: ${c.title}`} title="Delete">
+                      <TrashIcon size={15} />
+                    </button>
+                  </li>
+                ))}
+                {savedOnly.map((c) => (
+                  <li key={c.id}>
                     <button
-                      className="btn icon small"
-                      onClick={() => a.deleteConversation(c.id)}
-                      aria-label={`Delete conversation: ${c.title}`}
-                      title="Delete"
+                      className="history-item"
+                      onClick={() => {
+                        void a.openSaved(c.id);
+                        close();
+                      }}
                     >
+                      <span className="history-title">{c.title}</span>
+                      <span className="muted small mono">
+                        {c.message_count} msg · {ago(Date.parse(c.updated_at))} · saved
+                      </span>
+                    </button>
+                    <button className="btn icon small" onClick={() => setAsk({ id: c.id, title: c.title })} aria-label={`Delete conversation: ${c.title}`} title="Delete">
                       <TrashIcon size={15} />
                     </button>
                   </li>
                 ))}
               </ul>
-              <p className="muted small">Kept only until you close this window. Nothing is saved to disk.</p>
+              <p className="muted small">
+                {persisted
+                  ? "Saved on this computer, so they are still here after a restart. Nothing leaves your machine."
+                  : "Saving is off, so these disappear when you close this window (Settings, Save conversations)."}
+              </p>
+              {(conv.history.length > 0 || savedOnly.length > 0) && (
+                <button className="link danger-link" onClick={() => setAsk("all")}>
+                  <TrashIcon size={14} /> Delete all conversations…
+                </button>
+              )}
             </div>
           )}
         </Popover>
@@ -194,6 +245,36 @@ export function Header({
               </label>
             )}
             <p className="muted small">Speed and voice apply to the next reply. Esc stops JARVIS at any time.</p>
+
+            <h3 className="settings-sub">Memory &amp; privacy</h3>
+            <label className="check">
+              <input type="checkbox" checked={prefs.saveHistory} onChange={(e) => setPref("saveHistory", e.target.checked)} />
+              Save conversations on this computer
+            </label>
+            <label className="check">
+              <input type="checkbox" checked={prefs.useMemory} onChange={(e) => setPref("useMemory", e.target.checked)} />
+              Use my saved memories in replies
+            </label>
+            <label className="field">
+              <span>Facts I mention in chat</span>
+              <select value={prefs.learning} onChange={(e) => setPref("learning", e.target.value as Prefs["learning"])} aria-label="Learning mode">
+                <option value="">Ask me first (default)</option>
+                <option value="ask">Ask me first</option>
+                <option value="auto">Remember automatically</option>
+                <option value="off">Never learn from chat</option>
+              </select>
+            </label>
+            <p className="muted small">Everything is stored in a local database. Manage it in the Memory tab.</p>
+
+            <h3 className="settings-sub">Reminders</h3>
+            <label className="check">
+              <input type="checkbox" checked={prefs.reminderSound} onChange={(e) => setPref("reminderSound", e.target.checked)} />
+              Play a sound when a reminder is due
+            </label>
+            <label className="check">
+              <input type="checkbox" checked={prefs.speakReminders} onChange={(e) => setPref("speakReminders", e.target.checked)} />
+              Read reminders aloud
+            </label>
 
             <h3 className="settings-sub">Hands-free (wake word)</h3>
             {status.wake && (
@@ -249,6 +330,21 @@ export function Header({
           </div>
         </Popover>
       </nav>
+
+      {ask && (
+        <ConfirmDialog
+          title={ask === "all" ? "Delete all conversations?" : "Delete this conversation?"}
+          message={
+            ask === "all"
+              ? "Every saved conversation is permanently deleted from this computer. Your memories, tasks and reminders are not affected."
+              : `“${ask.title}” is permanently deleted from this computer.`
+          }
+          confirmLabel={ask === "all" ? "Delete all" : "Delete"}
+          busy={busy}
+          onConfirm={() => void confirmDelete()}
+          onCancel={() => setAsk(null)}
+        />
+      )}
     </header>
   );
 }

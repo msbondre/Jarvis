@@ -21,6 +21,35 @@ class ChatValidationError(JarvisError):
     status_code = 422
 
 
+class InvalidInputError(JarvisError):
+    code = "invalid_request"
+    status_code = 422
+
+
+class NotFoundError(JarvisError):
+    code = "not_found"
+    status_code = 404
+
+
+class ConfirmationRequiredError(JarvisError):
+    """A destructive bulk operation was requested without the explicit confirm flag."""
+
+    code = "confirmation_required"
+    status_code = 400
+
+
+class SensitiveContentError(JarvisError):
+    """Text that looks like a password / card number / secret; stored only after explicit approval."""
+
+    code = "sensitive_content"
+    status_code = 422
+
+
+class LimitReachedError(JarvisError):
+    code = "limit_reached"
+    status_code = 409
+
+
 class AudioError(JarvisError):
     """The uploaded audio can't be used."""
 

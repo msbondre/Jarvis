@@ -3,11 +3,12 @@
 A local-first, privacy-focused personal AI assistant for Windows (desktop + web).
 All AI runs on your machine through [Ollama](https://ollama.com). No paid AI APIs, no cloud AI processing.
 
-**Status: Phase 6 of 10 – Wake Word & Real-time Voice.** A futuristic reactor-orb interface, identical in the browser
+**Status: Phase 7 of 10 – Memory & Personal Assistant.** A futuristic reactor-orb interface, identical in the browser
 and in the native Windows window. Talk to JARVIS by clicking the mic **or hands-free: say “Hey Jarvis”** (opt-in, off
 by default). Your voice is transcribed locally (faster-whisper), the reply streams in live from the local Ollama model,
-and is **spoken back** in a natural voice (Piper). The orb shows what JARVIS is doing at every moment. Memory and
-automation come in later phases.
+and is **spoken back** in a natural voice (Piper). The orb shows what JARVIS is doing at every moment. **It now remembers things you ask it to (locally, in SQLite) and
+keeps your tasks and reminders**, including Windows notifications when a reminder comes due. Automation comes in later
+phases.
 
 ---
 
@@ -95,9 +96,53 @@ orb (or press **Turn off** in the header any time).
 - **Talk:** click the mic (allow microphone access once), speak, click again. Or type and press Enter. Or turn on **Hands-free** and say the wake word.
 - **Esc** cancels whatever JARVIS is doing (recording, thinking, writing, speaking). **Cancel** keeps a half-written reply, marked "stopped".
 - **Voice controls:** pause / resume / stop, volume slider, 🔊 Replay on every reply. Speed, voice and "speak replies aloud" are in **Settings**.
-- **Conversations:** **New** starts a fresh conversation (the old one stays in **History** for this session); **Clear** deletes the current one for good. Messages carry timestamps; scrolling up pauses auto-follow and shows a **Latest** button.
-- **Privacy:** conversation history lives only in this window's session storage (gone when you close it, never written to disk or sent anywhere). Settings (voice, volume, speed) are saved in the browser / desktop profile.
+- **Conversations:** **New** starts a fresh conversation (the old one stays in **History**); **Clear** deletes the current one for good. Messages carry timestamps; scrolling up pauses auto-follow and shows a **Latest** button.
+- **Privacy:** conversations, memories, tasks and reminders are stored in a local SQLite database (`data\jarvis.db`) and never leave your computer. Turn conversation saving off in **Settings** and they live only in the window, as before. Voice settings are saved in the browser / desktop profile.
 - **Status:** the header pill turns green / amber / red. Amber explains what's missing (e.g. Ollama not running); red means the backend is unreachable (JARVIS retries automatically and recovers by itself).
+
+
+### Memory, tasks and reminders (Phase 7)
+
+The interface has four sections: **Assistant** (the orb and chat), **Memory**, **Tasks** and **Reminders**.
+
+**Say it (typed or spoken).** These are handled by JARVIS itself, not by the AI model, so it can only tell you something
+was saved *after* it really was. Anything that needs a yes/no asks first.
+
+| Say | What happens |
+|---|---|
+| “Remember that my sister's name is Priya” | Saves it (a name, a preference or a note). Same topic again → *updates* the old one and tells you what it said before; same fact again → “I already remember that”. |
+| “What do you remember about me?” / “…about my sister?” | Lists what is saved. |
+| “Forget that I like tea” / “forget everything you know about me” | Asks “Forget …? yes / no” first. |
+| “Remind me to call mom in 30 minutes” / “…tomorrow at 9 am” | Saves a reminder and says exactly when. No time given → it asks; only a day → it says which time it assumed. |
+| “Add a task to buy milk” / “add a task to submit the report in 3 hours” | Saves a task (optional due date; tasks don't notify unless you tick *notify me* in the Tasks screen). |
+| “What are my tasks / reminders / what's overdue?” | Lists them. |
+| “Mark buy milk as done” / “I've finished my homework” (if such a task exists) / “done” (right after a reminder fires) | Completes it. |
+| “Delete the task buy milk” / “cancel the reminder stretch” / “clear completed tasks” | Asks first. |
+| “Snooze” / “snooze for 20 minutes” / “remind me again in 5 minutes” | Re-arms the reminder that just fired. |
+
+**Memory rules.** Only what you ask for is stored, plus facts you mention in passing *if you allow it* (Settings →
+*Facts I mention in chat*: **ask me first** (default, shows a Remember button), **remember automatically** (with an Undo), or
+**never**). Passwords, card numbers and keys are refused (the Memory screen lets you override that for something you typed
+yourself); health facts are only ever *suggested*, never saved automatically. One memory per topic (your name, where you live,
+your favourite colour…), so contradictions can't pile up. Questions and “what if…” sentences are never learned.
+
+**How memory reaches the model.** For each message JARVIS searches your memories (SQLite full-text search), picks the few
+that are relevant (at most `JARVIS_MEMORY_CONTEXT_LIMIT`, within `JARVIS_MEMORY_CONTEXT_CHARS` characters) and adds only those to
+the prompt – never the whole database. The reply shows “Used 2 saved memories” (expandable). **Settings → Use my saved memories** turns it off.
+If the model *claims* it set a reminder or saved something, JARVIS appends a correction, because only the commands above do that.
+
+**Reminders & notifications.** A background scheduler checks every few seconds. When a reminder is due: an alert appears in
+every open JARVIS window (with *Done* / *Snooze*), a two-note chime plays, it can be read aloud (Settings), and a **Windows
+notification** is raised by the backend so it still reaches you with no window open. Each reminder fires **exactly once**
+(claimed atomically in the database, so even two JARVIS processes can't double-fire it). A reminder that came due while JARVIS
+was off fires at the next start, flagged *overdue*, and is shown again when you open a window. The **Reminders** screen shows
+whether in-app alerts are connected and the result of the last Windows notification, and has a **Send test notification** button
+that reports what actually happened. The toast appears under the PowerShell app name (no installer is needed); Windows Focus
+Assist / Do Not Disturb can hide it.
+
+**Your data.** Everything is in `data\jarvis.db` (SQLite, WAL). Memory → **Export** downloads it as JSON; every delete asks first
+and bulk deletes need an explicit confirmation on the API (`?confirm=true`). Before any schema upgrade the database is copied to
+`data\backups\` (the newest `JARVIS_BACKUP_KEEP` are kept).
 
 ### Desktop app
 
@@ -121,6 +166,11 @@ Closing the window leaves a separately-started backend running.
 | `POST /api/tts/synthesize` | Text in, the whole utterance as one `audio/wav` file |
 | `GET /api/tts/status` | Voice output enabled? Piper installed? installed voices, active voice/speed |
 | `GET /api/wake/status` | Wake word available? models, phrase, threshold, command-capture timings, is a window listening |
+| `GET/POST /api/memories`, `PATCH/DELETE /api/memories/{id}`, `DELETE /api/memories?confirm=true`, `GET /api/memories/export` | List/search, add, edit, delete one, delete all (needs `confirm=true`), export. Secrets → 422 `sensitive_content`; a second memory for the same topic → 409 `memory_conflict` |
+| `GET/POST /api/tasks`, `PATCH/DELETE /api/tasks/{id}`, `POST /api/tasks/{id}/snooze`, `DELETE /api/tasks?confirm=true` | Tasks and reminders (`kind`), `due` as local ISO time, complete via `status:"done"`, snooze, clear *completed* items |
+| `GET /api/conversations`, `GET/PATCH/DELETE /api/conversations/{id}`, `DELETE /api/conversations?confirm=true` | Saved conversations |
+| `GET /api/events` | Server-Sent Events for open windows: `reminder_due`, `test_notification` |
+| `GET /api/assistant`, `POST /api/assistant/test-notification` | Memory / history / scheduler / notification status; really raises a test notification and reports the result |
 | `WS /api/wake/ws[?model=…]` | The wake-word engine: send 16 kHz mono 16-bit PCM frames, receive `{"type":"wake"}` events. One listener at a time; same-site origins only. Protocol documented at the top of `backend/jarvis/api/wake.py` |
 
 Interactive docs: http://127.0.0.1:8000/docs
@@ -217,6 +267,19 @@ curl.exe -X POST http://127.0.0.1:8000/api/tts/synthesize -H "Content-Type: appl
 | `JARVIS_CHAT_MAX_MESSAGES` / `_MAX_MESSAGE_CHARS` | `40` / `8000` | Input limits |
 
 Logs (`data/logs/jarvis.log`) record model, message count, token counts and timings – **never message content**.
+
+### Memory, history and reminder settings
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `JARVIS_MEMORY_ENABLED` / `JARVIS_HISTORY_ENABLED` / `JARVIS_REMINDERS_ENABLED` | `true` | Switch a whole feature off (the UI and the commands then say so) |
+| `JARVIS_MEMORY_LEARNING` | `ask` | `ask` / `auto` / `off`: what to do with facts mentioned in chat (the UI setting overrides it) |
+| `JARVIS_MEMORY_CONTEXT_LIMIT` / `_CONTEXT_CHARS` | `5` / `900` | Most memories / characters given to the model per message |
+| `JARVIS_MEMORY_MAX_ITEMS` / `_MAX_TEXT_CHARS` | `2000` / `500` | Memory size limits |
+| `JARVIS_REMINDER_POLL_SECONDS` | `10` | How often the scheduler looks for due reminders |
+| `JARVIS_REMINDER_LATE_SECONDS` | `120` | Later than this counts as “overdue” when it fires |
+| `JARVIS_REMINDER_TOAST` | `true` | Raise Windows notifications |
+| `JARVIS_BACKUP_KEEP` | `3` | Database backups kept before schema upgrades |
 
 ### Speech settings
 
@@ -382,7 +445,7 @@ Phase 1 installs only 4 Python packages (fastapi, uvicorn, pydantic-settings, ht
 | 4 Voice output ✅ | `services/tts.py`, `services/speech_text.py`, `api/tts.py` (Piper); player + controls in `frontend/` |
 | 5 Interface ✅ | Reactor-orb UI, state machine, live-streamed replies, session conversations (frontend only; backend unchanged) |
 | 6 Wake word / real-time ✅ | `services/wakeword.py`, `api/wake.py` (WebSocket); `frontend/src/wake/` (one shared microphone, endpointing, hooks) |
-| 7 Memory | `jarvis/memory/`, conversation/memory/reminder migrations, embeddings |
+| 7 Memory & assistant ✅ | `services/memory.py` · `tasks.py` · `conversations.py` · `scheduler.py` · `toast.py` · `events.py` · `timeparse.py`, `brain/facts.py` · `commands.py`, `api/assistant.py`; DB migrations 1–3; Memory / Tasks / Reminders screens |
 | 8 Intelligence | `jarvis/agents/` tool registry, web search, coding helpers |
 | 9 Control | `jarvis/automation/` + approval gate |
 | 10 Hardening | Packaging, performance tuning, end-to-end tests |
@@ -409,7 +472,13 @@ Jarvis/
 │  │  ├─ api/chat.py       # /api/chat, /api/chat/stream, /api/chat/status
 │  │  ├─ api/stt.py        # /api/stt/transcribe, /api/stt/status
 │  │  ├─ api/tts.py        # /api/tts/stream (SSE), /api/tts/synthesize, /api/tts/status
-│  │  ├─ brain/chat.py     # validation, system prompt, delegates to Ollama
+│  │  ├─ brain/chat.py     # one turn: command? -> else prompt + relevant memories -> Ollama -> honesty guard -> save
+│  │  ├─ brain/commands.py # explicit commands (remember / remind / task / forget...) handled by code, with confirmations
+│  │  ├─ brain/facts.py    # pattern-based fact extraction, secret detection, FTS query building
+│  │  ├─ api/assistant.py  # memories, tasks, conversations, events (SSE), assistant status
+│  │  ├─ services/memory.py · tasks.py · conversations.py   # SQLite-backed stores
+│  │  ├─ services/scheduler.py · toast.py · events.py       # reminder loop, Windows notifications, in-process event bus
+│  │  ├─ services/timeparse.py                              # "in 30 minutes", "tomorrow at 9 am"...
 │  │  ├─ core/config.py    # settings
 │  │  ├─ core/errors.py    # JarvisError hierarchy (code + HTTP status)
 │  │  ├─ core/logging.py   # console + rotating file logs
@@ -420,12 +489,13 @@ Jarvis/
 │  │  ├─ services/speech_text.py  # Markdown -> speakable text (code blocks, URLs, lists)
 │  │  ├─ services/wakeword.py     # wake word: streaming feature pipeline + detector on 3 ONNX models
 │  │  └─ api/wake.py              # /api/wake/status and the /api/wake/ws WebSocket
-│  └─ tests/ test_health.py · test_chat.py (mocked Ollama) · test_stt.py (mocked Whisper) · test_tts.py (mocked voice + real Piper) · test_wakeword.py (fake + real models)
+│  └─ tests/ test_health.py · test_chat.py (mocked Ollama) · test_stt.py (mocked Whisper) · test_tts.py (mocked voice + real Piper) · test_wakeword.py (fake + real models) · test_database.py · test_memory.py · test_facts.py · test_timeparse.py · test_tasks.py · test_scheduler.py · test_commands.py · test_assistant_api.py
 ├─ frontend/               # React + TypeScript + Vite
 │  ├─ package.json · vite.config.ts · tsconfig.json · index.html
 │  └─ src/
 │     ├─ App.tsx · main.tsx · styles.css          # shell + the whole visual design
-│     ├─ components/ Orb · Stage · Header · Conversation · Popover · icons
+│     ├─ components/ Orb · Stage · Header · Conversation · Popover · icons · MemoryPanel · TasksPanel · ReminderAlerts · ConfirmDialog
+│     ├─ useAssistantData.ts (memories / tasks / saved conversations) · useReminders.ts (live reminder alerts)
 │     ├─ useAssistant.ts   # THE state machine: mic/wake word -> STT -> streamed chat -> voice; derives the 8 states
 │     ├─ useConversations.ts · usePrefs.ts · useStatus.ts · useSpeech.ts · useRecorder.ts
 │     ├─ wake/ micSession (ONE shared mic + AudioWorklet) · wakeClient (WebSocket) · commandCapture (endpointing,
@@ -439,6 +509,11 @@ Jarvis/
 ```
 
 ## Troubleshooting
+
+- **A reminder didn't notify me**: open **Reminders** and read the notification line; press **Send test notification**. “not connected” = this window lost its link to the backend (it reconnects by itself). Windows Focus Assist / Do Not Disturb hides toasts; the in-app alert and the Reminders list still show it.
+- **“JARVIS_REMINDERS_ENABLED=false” / “Memory is turned off”**: the feature is switched off in your `.env`.
+- **JARVIS didn't remember something I said in passing**: by default it only *asks* (a Remember button under the reply). Change *Facts I mention in chat* in Settings, or say “remember that …”.
+- **The model ignores a memory**: a small local model sometimes does. The Memory tab shows what is stored; the reply says which memories were handed to the model.
 
 - **Health shows `degraded`**: Ollama isn't reachable, or the model isn't installed. Check `GET /api/chat/status`; start Ollama (`ollama serve`), set `JARVIS_OLLAMA_BASE_URL`, or `ollama pull <model>`.
 - **First chat after idle is slow (several seconds)**: Ollama is loading the model into RAM (`load_ms` in the stats). Later replies are fast; `JARVIS_OLLAMA_KEEP_ALIVE` controls how long it stays loaded.

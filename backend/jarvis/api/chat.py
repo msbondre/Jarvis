@@ -1,6 +1,7 @@
 """Chat endpoints: /api/chat, /api/chat/stream (SSE), /api/chat/status."""
 
 import json
+import uuid
 from collections.abc import AsyncIterator
 from typing import Literal
 
@@ -9,7 +10,6 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
 from jarvis.core.errors import JarvisError
-from jarvis.services.ollama import ChatChunk
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 
@@ -26,11 +26,19 @@ class ChatMessage(BaseModel):
         return v
 
 
+_ID = r"^[A-Za-z0-9_-]{8,64}$"
+
+
 class ChatRequest(BaseModel):
     messages: list[ChatMessage] = Field(
         min_length=1, description="Conversation so far; the last message must be from the user."
     )
     temperature: float | None = Field(default=None, ge=0.0, le=2.0)
+    conversation_id: str | None = Field(default=None, pattern=_ID, description="Saves the turn into this conversation (if history is on).")
+    message_id: str | None = Field(default=None, pattern=_ID)
+    learning: Literal["ask", "auto", "off"] | None = Field(default=None, description="How to treat facts the user mentions; default from settings.")
+    memory: bool = Field(default=True, description="Use saved memories as context for this reply.")
+    save: bool = Field(default=True, description="Save this turn to history.")
 
 
 class ChatStats(BaseModel):
@@ -45,10 +53,25 @@ class ChatResponse(BaseModel):
     message: ChatMessage
     model: str
     stats: ChatStats
+    source: str = "model"  # "command" when JARVIS handled it itself (memory / reminders / tasks)
+    actions: list[dict] = []
+    suggestions: list[dict] = []
+    memories_used: list[dict] = []
 
 
 def _messages(body: ChatRequest) -> list[dict]:
     return [m.model_dump() for m in body.messages]
+
+
+def _turn(body: ChatRequest) -> dict:
+    return {
+        "conversation_id": body.conversation_id,
+        "message_id": body.message_id or uuid.uuid4().hex,
+        "reply_id": uuid.uuid4().hex,
+        "learning": body.learning,
+        "use_memory": body.memory,
+        "save": body.save,
+    }
 
 
 def _sse(payload: dict) -> str:
@@ -57,32 +80,36 @@ def _sse(payload: dict) -> str:
 
 @router.post("", response_model=ChatResponse)
 async def chat(body: ChatRequest, request: Request) -> ChatResponse:
-    result = await request.app.state.brain.reply(_messages(body), body.temperature)
+    result, extra = await request.app.state.brain.reply(_messages(body), body.temperature, **_turn(body))
     return ChatResponse(
         message=ChatMessage(role="assistant", content=result.content),
         model=result.model,
         stats=ChatStats(**result.stats),
+        source=extra["source"],
+        actions=extra["actions"],
+        suggestions=extra["suggestions"],
+        memories_used=extra["memories"],
     )
 
 
 @router.post("/stream")
 async def chat_stream(body: ChatRequest, request: Request) -> StreamingResponse:
-    """Server-Sent Events. Each event is `data: {json}` with type delta | done | error."""
-    stream = request.app.state.brain.reply_stream(_messages(body), body.temperature)
+    """Server-Sent Events. Each event is `data: {json}` with type delta | actions | suggestions | memories | done | error."""
+    stream = request.app.state.brain.respond(_messages(body), body.temperature, **_turn(body))
 
-    # Pull the first chunk *before* answering so connection/model/validation problems
+    # Pull the first event *before* answering so connection/model/validation problems
     # come back as proper HTTP errors instead of a 200 stream containing an error.
     try:
-        first: ChatChunk | None = await anext(stream)
+        first: dict | None = await anext(stream)
     except StopAsyncIteration:
         first = None
 
     async def events() -> AsyncIterator[str]:
         try:
             if first is not None:
-                yield _sse_chunk(first)
-            async for chunk in stream:
-                yield _sse_chunk(chunk)
+                yield _sse(first)
+            async for event in stream:
+                yield _sse(event)
         except JarvisError as exc:  # failure after streaming began: report in-band
             yield _sse({"type": "error", "error": exc.to_dict()})
         finally:
@@ -93,12 +120,6 @@ async def chat_stream(body: ChatRequest, request: Request) -> StreamingResponse:
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
-
-
-def _sse_chunk(chunk: ChatChunk) -> str:
-    if chunk.done:
-        return _sse({"type": "done", "model": chunk.model, "stats": chunk.stats})
-    return _sse({"type": "delta", "content": chunk.delta})
 
 
 @router.get("/status")

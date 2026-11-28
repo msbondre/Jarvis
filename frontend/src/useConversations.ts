@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ChatAction, Suggestion } from "./api";
 
 export interface Message {
   id: string;
@@ -6,6 +7,10 @@ export interface Message {
   content: string;
   at: number; // epoch ms
   status: "done" | "streaming" | "stopped" | "error";
+  source?: "command" | "model"; // "command": JARVIS did it itself (saved a reminder, remembered something...)
+  suggestions?: Suggestion[]; // facts offered for memory, not yet answered
+  actions?: ChatAction[]; // things JARVIS really did (shown only when automatic)
+  memories?: { id: number; text: string }[]; // memories that were given to the model for this reply
 }
 
 export interface Conversation {
@@ -20,12 +25,15 @@ interface Store {
   items: Conversation[]; // includes the current one
 }
 
-// sessionStorage = this tab / window only, gone when it closes. (Long-term memory is a later phase.)
+// sessionStorage = the working copy for this tab / window. The server keeps the durable copy (History).
 const KEY = "jarvis.session.v1";
 const MAX_ITEMS = 20;
 
+// Ids are also sent to the server, which accepts 8-64 letters, digits, "-" and "_".
 export const uid = () =>
-  typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
+  typeof crypto !== "undefined" && "randomUUID" in crypto
+    ? crypto.randomUUID()
+    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
 const blank = (): Conversation => ({ id: uid(), title: "New conversation", messages: [], updatedAt: Date.now() });
 
@@ -111,6 +119,14 @@ export function useConversations() {
     mutateCurrent((c) => ({ ...c, messages: [], title: "New conversation" }));
   }, [mutateCurrent]);
 
+  /** Bring a conversation saved on the server into this window and show it. */
+  const importConversation = useCallback((c: Conversation) => {
+    setStore((s) => ({
+      currentId: c.id,
+      items: [c, ...s.items.filter((x) => x.id !== c.id)].slice(0, MAX_ITEMS),
+    }));
+  }, []);
+
   const open = useCallback((id: string) => setStore((s) => (s.items.some((c) => c.id === id) ? { ...s, currentId: id } : s)), []);
 
   const deleteConversation = useCallback((id: string) => {
@@ -134,6 +150,7 @@ export function useConversations() {
     startNew,
     clearCurrent,
     open,
+    importConversation,
     deleteConversation,
   };
 }

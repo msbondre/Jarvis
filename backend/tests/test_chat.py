@@ -117,7 +117,7 @@ def test_model_url_and_options_come_from_settings(tmp_path):
     ) as client:
         client.post("/api/chat", json={"messages": [user("Hi")], "temperature": 0.1})
     assert calls[0]["model"] == "other:1b"
-    assert calls[0]["messages"][0]["content"] == "Custom prompt."
+    assert calls[0]["messages"][0]["content"].startswith("Custom prompt.")  # followed by the capability rules and the date
     assert calls[0]["options"]["num_predict"] == 77
     assert calls[0]["options"]["temperature"] == 0.1
 
