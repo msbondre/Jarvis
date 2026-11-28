@@ -337,7 +337,7 @@ async def test_slow_chat_does_not_block_event_loop(tmp_path):
 
     app = create_app(make_settings(tmp_path), httpx.MockTransport(slow_handler))
     async with app.router.lifespan_context(app):
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1") as c:
             chat_task = asyncio.create_task(c.post("/api/chat", json={"messages": [user("Hi")]}))
             await asyncio.sleep(0.1)  # chat request is now waiting on "Ollama"
             t0 = time.perf_counter()
@@ -346,3 +346,20 @@ async def test_slow_chat_does_not_block_event_loop(tmp_path):
             chat_resp = await chat_task
     assert ping.status_code == 200 and ping_elapsed < 0.3
     assert chat_resp.status_code == 200 and chat_resp.json()["message"]["content"] == "slow"
+
+
+def test_status_probes_are_shared_for_a_moment_so_a_down_ollama_is_not_hammered(tmp_path):
+    probes = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        probes.append(request.url.path)
+        raise httpx.ConnectError("refused")
+
+    with client_for(tmp_path, handler) as client:
+        probes.clear()  # the startup probe is not what we are measuring
+        client.app.state.ollama._status_cache = None
+        first = client.get("/api/chat/status").json()
+        second = client.get("/api/health").json()["ollama"]
+        third = client.get("/api/chat/status").json()
+    assert first["ok"] is False and second["ok"] is False and third["ok"] is False
+    assert probes == ["/api/tags"]  # three status calls, ONE probe

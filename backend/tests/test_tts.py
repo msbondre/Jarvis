@@ -347,7 +347,7 @@ async def test_synthesis_does_not_block_event_loop(tmp_path):
     h = Harness(tmp_path, engine_kwargs={"delay": 0.4})
     app = create_app(h.settings, tts_engine_factory=h.factory)
     async with app.router.lifespan_context(app):
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1") as c:
             task = asyncio.create_task(c.post("/api/tts/synthesize", json={"text": "One. Two. Three."}))
             await asyncio.sleep(0.2)  # a (blocking) 0.4 s sentence is now in flight
             t0 = time.perf_counter()
@@ -362,7 +362,7 @@ async def test_concurrent_requests_are_serialized_on_the_engine(tmp_path):
     h = Harness(tmp_path, engine_kwargs={"delay": 0.05})
     app = create_app(h.settings, tts_engine_factory=h.factory)
     async with app.router.lifespan_context(app):
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1") as c:
             rs = await asyncio.gather(
                 *[c.post("/api/tts/synthesize", json={"text": "A. B. C."}) for _ in range(4)]
             )

@@ -1,41 +1,112 @@
 # JARVIS
 
-A local-first, privacy-focused personal AI assistant for Windows (desktop + web).
-All AI runs on your machine through [Ollama](https://ollama.com). No paid AI APIs, no cloud AI processing.
+A local-first, privacy-focused personal AI assistant for Windows (desktop window + browser).
+All AI runs on your computer through [Ollama](https://ollama.com). No paid AI APIs, no cloud AI processing, no account.
 
-**Status: Phase 9 of 10 – Computer Control & Automation.** A futuristic reactor-orb interface, identical in the browser
-and in the native Windows window. Talk to JARVIS by clicking the mic **or hands-free: say “Hey Jarvis”** (opt-in, off
-by default). Your voice is transcribed locally (faster-whisper), the reply streams in live from the local Ollama model,
-and is **spoken back** in a natural voice (Piper). The orb shows what JARVIS is doing at every moment. **It now remembers things you ask it to (locally, in SQLite) and
-keeps your tasks and reminders**, including Windows notifications when a reminder comes due. **Phase 8 adds natural-language tools** (clock, system info, local file search, tasks, memory), **optional internet
-search with source links**, and an **optional Google Calendar / Gmail (read-only) connection**, all permission-checked.
-**Phase 9 lets JARVIS act on the computer** (open and close apps, work with files and folders, drive a browser, run
-multi-step workflows) under a permission system, with an emergency Stop.
+**Status: all 10 phases are built (v0.1.0).** Talk to it with the mic or hands-free (“Hey Jarvis”, opt-in); your voice is
+transcribed locally (faster-whisper), the reply streams in from the local model and is spoken back (Piper). It remembers what
+you ask it to, keeps tasks and reminders (with Windows notifications), searches the web only when you allow it, can connect
+to Google Calendar / Gmail (read-only, optional), and can act on the computer (open/close apps, work with files, drive a
+browser, multi-step workflows) behind a permission system with an emergency **Stop**.
+See [Known limitations and testing status](#known-limitations-and-testing-status) for exactly what has and has not been verified.
 
----
+## Contents
 
-## Quick start
+[System requirements](#system-requirements) · [Install](#install) · [Ollama](#ollama-the-local-ai) · [One-time downloads](#one-time-downloads-and-offline-use) ·
+[Start JARVIS](#start-jarvis) · [Configuration](#configuration) · [Using it](#the-interface) · [Backup and recovery](#backup-and-recovery) ·
+[Privacy and security](#privacy-and-security) · [Performance](#performance) · [Troubleshooting](#troubleshooting) ·
+[Known limitations](#known-limitations-and-testing-status) · [Architecture](#architecture)
 
-Prerequisites (already verified on this machine): Python 3.11+, Node.js 20+, Ollama running locally.
+## System requirements
+
+| | Needed | Notes |
+|---|---|---|
+| OS | **Windows 11** (Windows 10 should work but was **not tested**) | The desktop window uses the WebView2 runtime (included with Windows 11) |
+| Python | **3.11 or newer** | From [python.org](https://www.python.org/downloads/) (tick “Add python.exe to PATH”) |
+| Node.js | **20 or newer** (LTS) | Only to *build* the web interface once; not needed to run it |
+| [Ollama](https://ollama.com/download) | current version | Runs the chat model; JARVIS starts without it, but chat won't work |
+| Disk | ≈ 2.5 GB | Python packages ≈ 0.4 GB, chat model ≈ 1 GB, speech/voice/wake-word models ≈ 0.2 GB, web tooling ≈ 0.1 GB |
+| RAM | 16 GB (what it was built and measured on; 8 GB is expected to work but was **not tested**) | Measured: idle JARVIS ≈ 90 MB; speech model ≈ +270 MB; the automated browser ≈ 0.8 GB while open; plus Ollama's own memory for the chat model (not measured here) |
+| CPU | Any modern 4-core | No GPU is used or needed. Developed and measured on an i7-1165G7 (4 cores / 8 threads), 16 GB, Iris Xe |
+| Internet | Only for installing and the one-time downloads | Afterwards chat and voice work fully offline (web search and Google need internet by nature) |
+| Optional | Microsoft Edge or Chrome | For browser automation. A microphone and speakers for voice |
+
+## Install
+
+From a PowerShell window in the project folder:
 
 ```powershell
-# one-time setup (backend venv, frontend build; add -Desktop to also install the desktop shell)
-scripts\setup.ps1 -Desktop
-
-# web: backend serves API + UI at http://127.0.0.1:8000
-scripts\run-web.ps1
-
-# desktop: native window; starts the backend automatically
-scripts\run-desktop.ps1
+scripts\setup.ps1 -Desktop -Models
 ```
 
-Tests: `cd backend; .\.venv\Scripts\python.exe -m pytest`
+That one command creates `backend\.venv`, installs the Python packages, builds the web interface, downloads the speech,
+voice and wake-word models (≈ 205 MB, one time) and finishes with a health check that says what, if anything, is still missing.
+It can be re-run any time; it never changes anything outside the project folder.
 
-Frontend development with hot reload (backend must be running):
-`cd frontend; npm run dev` → http://127.0.0.1:5173 (proxies `/api` to the backend).
+| Option | Meaning |
+|---|---|
+| `-Desktop` | also install the native-window shell (pywebview) |
+| `-Models` | also download the speech / voice / wake-word models now, so voice works offline from the start |
+| `-Dev` | also install the test tools (pytest …) |
+| `-SkipFrontend` | don't build the web interface (when it is already built and Node.js isn't installed) |
 
-Configuration: copy `.env.example` to `.env`; every setting is a `JARVIS_*` variable
-(see `backend/jarvis/core/config.py`).
+If PowerShell refuses to run scripts: `powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 -Desktop -Models`.
+The script stops with a plain message (and the link to get it) if Python 3.11+ or Node.js is missing; a missing Ollama is
+only a warning.
+
+`scripts\doctor.ps1` can be run at any time: it checks Python, packages, the web interface, the data folder, the database,
+the network binding, the port, Ollama and its model, the downloaded models, the automation browser and WebView2, prints
+OK / WARN / FAIL for each with the command that fixes it, and **changes nothing**.
+
+## Ollama (the local AI)
+
+1. Install Ollama from <https://ollama.com/download> (it then runs in the background).
+2. Download the chat model once (≈ 1 GB): `ollama pull qwen2.5:1.5b`
+
+`qwen2.5:1.5b` is the default because it is the largest model that stays responsive on a CPU-only laptop (≈ 19 tokens/s on the
+reference machine). Another model works too: `ollama pull <name>` then set `JARVIS_OLLAMA_MODEL=<name>`. Larger models are
+slower on a CPU; they are not tuned for or tested here. The header status pill explains if Ollama is off or the model is missing, and
+JARVIS recovers by itself when Ollama comes back.
+
+## One-time downloads and offline use
+
+| What | Size | When it downloads | Where |
+|---|---|---|---|
+| Chat model (`ollama pull qwen2.5:1.5b`) | ≈ 1 GB | by you, once | Ollama's own folder |
+| Speech recognition (faster-whisper `base.en`) | 141 MB | first use, or `scripts\setup.ps1 -Models` | `data\models\whisper` |
+| Voice (Piper `en_GB-alan-medium`) | 60 MB | first use, or `-Models` | `data\models\piper` |
+| Wake word (“Hey Jarvis” + 2 helper models) | 4 MB | first use of hands-free, or `-Models` | `data\models\wakeword` |
+
+Only model weights are downloaded; nothing you say or type is ever sent. Once they are on disk **JARVIS works with no
+internet**. To guarantee it never tries the network for models, set `JARVIS_STT_LOCAL_FILES_ONLY=true`,
+`JARVIS_TTS_LOCAL_FILES_ONLY=true` and `JARVIS_WAKE_LOCAL_FILES_ONLY=true`. The health check's “Offline readiness” line says
+whether everything needed is on disk.
+
+## Start JARVIS
+
+| | Command | What you get |
+|---|---|---|
+| **Browser** | `scripts\run-web.ps1` | Starts the server and opens <http://127.0.0.1:8000>. Stop with Ctrl+C. If JARVIS is already running it just opens the page (`-NoBrowser` to skip) |
+| **Desktop app** | `scripts\run-desktop.ps1` | A native window, **no console**, starts and stops the server itself. `-Console` keeps a console for troubleshooting |
+| **Shortcut** | `scripts\install-shortcut.ps1` | Adds a “JARVIS” icon to the Desktop and Start menu that opens the desktop app (`-Remove` deletes it) |
+
+Closing the desktop window stops everything it started; the data is never lost (SQLite, written safely). Logs are in
+`data\logs\` (`jarvis.log` and, for the no-console launch, `desktop-console.log`); they never contain what you said or typed.
+If the desktop app cannot start it shows a message box naming the problem instead of silently doing nothing.
+
+## Configuration
+
+Everything works with the built-in defaults. To change a setting copy `.env.example` to `.env` and uncomment the line;
+every setting is a `JARVIS_*` environment variable (all are listed in `.env.example` and in the tables below; the full
+list with limits is in `backend/jarvis/core/config.py`). Restart JARVIS after changing `.env`.
+
+Most useful settings: `JARVIS_PORT`, `JARVIS_OLLAMA_MODEL`, `JARVIS_STT_MODEL` (`tiny.en` faster, `small.en` more accurate),
+`JARVIS_TTS_VOICE`, `JARVIS_WAKE_THRESHOLD`, `JARVIS_WEB_SEARCH` (`off`/`ask`/`on`), `JARVIS_FILES_ROOTS` (the folders JARVIS may
+touch), `JARVIS_AUTOMATION_DESKTOP` (keyboard/mouse control, **off** by default), `JARVIS_DATA_DIR` (where everything is stored).
+Security-related: `JARVIS_HOST`, `JARVIS_ALLOW_REMOTE_ACCESS`, `JARVIS_ALLOWED_HOSTS` (see [Privacy and security](#privacy-and-security)).
+
+Developers: tests are `cd backend; .\.venv\Scripts\python.exe -m pytest` (install with `-Dev`); frontend hot reload is
+`cd frontend; npm run dev` → <http://127.0.0.1:5173> (proxies `/api` to a running backend).
 
 ## The interface
 
@@ -251,7 +322,7 @@ The status bar shows every step as it happens (✓ done, ✕ failed with the rea
 
 ### Desktop app
 
-`scripts\run-desktop.ps1` opens a native window (pywebview + the Edge WebView2 runtime that ships with Windows 11),
+`scripts\run-desktop.ps1` opens a native window with no console (pywebview + the Edge WebView2 runtime that ships with Windows 11),
 default 1240×820, minimum 760×560. It keeps a **persistent profile** in `data\webview` (git-ignored) so your
 microphone permission and settings survive restarts, and enables text selection so you can copy replies.
 Closing the window leaves a separately-started backend running.
@@ -568,9 +639,9 @@ Phase 1 installs only 4 Python packages (fastapi, uvicorn, pydantic-settings, ht
 **Principles**
 
 1. **One backend, many clients.** Browser and desktop are thin shells over the same API and the same built UI; no logic lives in a client.
-2. **Local only.** The server binds to `127.0.0.1`; the only outbound calls are to local Ollama. User data lives in `data/` (git-ignored).
+2. **Local only.** The server binds to `127.0.0.1` (and refuses other binds unless explicitly allowed) and checks every request's Host/Origin. Outbound calls are only to local Ollama, plus what you opt into (model downloads, web search, Google). User data lives in `data/` (git-ignored).
 3. **Layering.** `api` → `core`/feature modules → `services` → `db`. Feature modules never import from `api`; engines (LLM, STT, TTS) sit behind small interfaces so they can be swapped or mocked.
-4. **Approval gate.** Anything sensitive (file writes/deletes, running programs, system control) will go through a single approval mechanism in `core/` (Phase 9), never ad hoc.
+4. **Approval gate.** Anything sensitive (file writes/deletes, closing programs, system control) goes through one confirmation mechanism in the tool registry, never ad hoc.
 5. **Additive growth.** Each phase adds a module and routers; DB changes are append-only migrations in `db/database.py`.
 
 ### Phase → module map
@@ -585,9 +656,7 @@ Phase 1 installs only 4 Python packages (fastapi, uvicorn, pydantic-settings, ht
 | 7 Memory & assistant ✅ | `services/memory.py` · `tasks.py` · `conversations.py` · `scheduler.py` · `toast.py` · `events.py` · `timeparse.py`, `brain/facts.py` · `commands.py`, `api/assistant.py`; DB migrations 1–3; Memory / Tasks / Reminders screens |
 | 8 Intelligence ✅ | `tools/` (base, registry, builtin, web), `integrations/google.py`, `brain/router.py` + `brain/agent.py`, `api/tools.py`; chips, sources and confirmations in the UI |
 | 9 Control ✅ | `automation/` (paths, apps, files, browser, desktop, controller, hub, tools), tool risk classes + confirmation, `api/automation.py`; status bar + Stop in the UI |
-| 10 Hardening | Packaging, performance tuning, end-to-end tests |
-
-Packages for future phases are intentionally **not** created yet (no empty scaffolding).
+| 10 Release ✅ | `core/security.py` (request guard), `core/tls.py`, `core/lifecycle.py`, per-thread DB connections, `maintenance.py` (backup/restore), `doctor.py`, `prefetch.py`, PowerShell scripts, reliability + security + deployment tests |
 
 ---
 
@@ -624,7 +693,10 @@ Jarvis/
 │  │  ├─ services/timeparse.py                              # "in 30 minutes", "tomorrow at 9 am"...
 │  │  ├─ core/config.py    # settings
 │  │  ├─ core/errors.py    # JarvisError hierarchy (code + HTTP status)
-│  │  ├─ core/logging.py   # console + rotating file logs
+│  │  ├─ core/logging.py   # console + rotating file logs (rotation never crashes on a locked file)
+│  │  ├─ core/security.py  # LocalOnlyGuard: Host/Origin checks, security headers, CSP
+│  │  ├─ core/tls.py · core/lifecycle.py   # shared verified TLS context · shutdown signal for long-lived streams
+│  │  ├─ doctor.py · maintenance.py · prefetch.py   # health check · backup/restore · one-time model download (python -m jarvis.<name>)
 │  │  ├─ db/database.py    # SQLite connection + migrations
 │  │  ├─ services/ollama.py# async Ollama service (status, chat, streaming, error mapping)
 │  │  ├─ services/stt.py   # faster-whisper: decode, validate, transcribe in a worker thread
@@ -632,7 +704,7 @@ Jarvis/
 │  │  ├─ services/speech_text.py  # Markdown -> speakable text (code blocks, URLs, lists)
 │  │  ├─ services/wakeword.py     # wake word: streaming feature pipeline + detector on 3 ONNX models
 │  │  └─ api/wake.py              # /api/wake/status and the /api/wake/ws WebSocket
-│  └─ tests/ test_health.py · test_chat.py (mocked Ollama) · test_stt.py (mocked Whisper) · test_tts.py (mocked voice + real Piper) · test_wakeword.py (fake + real models) · test_database.py · test_memory.py · test_facts.py · test_timeparse.py · test_tasks.py · test_scheduler.py · test_commands.py · test_assistant_api.py · test_tools.py · test_agent_api.py · test_automation.py · test_automation_api.py
+│  └─ tests/ test_health.py · test_chat.py (mocked Ollama) · test_stt.py (mocked Whisper) · test_tts.py (mocked voice + real Piper) · test_wakeword.py (fake + real models) · test_database.py · test_memory.py · test_facts.py · test_timeparse.py · test_tasks.py · test_scheduler.py · test_commands.py · test_assistant_api.py · test_tools.py · test_agent_api.py · test_automation.py · test_automation_api.py · test_security.py · test_reliability.py · test_deploy.py
 ├─ frontend/               # React + TypeScript + Vite
 │  ├─ package.json · vite.config.ts · tsconfig.json · index.html
 │  └─ src/
@@ -647,12 +719,144 @@ Jarvis/
 ├─ desktop/
 │  ├─ main.py              # pywebview shell (--check for headless test)
 │  └─ requirements.txt
-├─ scripts/ setup.ps1 · run-web.ps1 · run-desktop.ps1
+├─ scripts/ setup.ps1 · run-web.ps1 · run-desktop.ps1 · doctor.ps1 · backup.ps1 · restore.ps1 · install-shortcut.ps1 · _common.ps1
 └─ data/                   # created at runtime (db, logs) – git-ignored
 ```
 
+## Backup and recovery
+
+Your data (memories, tasks, reminders, saved conversations, the automation log and the undo journal) is one SQLite file,
+`data\jarvis.db`. Settings you changed in the UI live in the browser/desktop profile (`data\webview`), not in the database.
+
+| Task | Command |
+|---|---|
+| Back up now (safe while JARVIS is running) | `scripts\backup.ps1` → `data\backups\manual\jarvis-backup-<time>.zip` |
+| Also include the encrypted Google sign-in | `scripts\backup.ps1 -IncludeSecrets` (it is encrypted for *your* Windows account, so it only works there) |
+| List backups | `scripts\restore.ps1` |
+| Restore one (close JARVIS first) | `scripts\restore.ps1 -Archive data\backups\manual\jarvis-backup-….zip` |
+
+- A backup is a consistent snapshot taken with SQLite's online-backup API, checked for corruption before it is saved (a damaged
+  database is never “backed up”), and written under a temporary name so a half-written file can never look valid.
+- **A restore can itself be undone**: the data being replaced is saved first (into `data\backups\manual`, or kept as
+  `damaged-….db` if it was corrupt). A restore refuses to run while JARVIS is running, and refuses a backup that is damaged, not a
+  JARVIS backup, or made by a *newer* JARVIS. Nothing is changed when it refuses.
+- JARVIS also copies the database to `data\backups\` automatically **before every schema upgrade** (the newest
+  `JARVIS_BACKUP_KEEP`, default 3, are kept). If the database ever fails its integrity check at start-up, JARVIS says so and does not overwrite
+  it; restore a backup.
+- Not backed up (they can be downloaded or recreated): the models, logs, and the automated browser's profile.
+- To move JARVIS to another PC: install it there, copy a backup zip across, and restore it.
+
+## Privacy and security
+
+**Local-first.** Chat, speech recognition, voice, wake-word detection and memory all run on this computer. The only things that
+can leave it, and only when you allow them: the one-time model downloads (weights only), an internet search (the search phrase
+only: never memories or conversation history, secrets are refused, `JARVIS_WEB_SEARCH=off` forbids it), and Google
+Calendar/Gmail if you connect them. No telemetry, no analytics, nothing is uploaded.
+
+**The local API is protected even though it has no login.** A web page you visit could otherwise try to talk to
+`http://127.0.0.1:8000` from your own browser (cross-site request forgery) or trick the browser into addressing it under another
+name (DNS rebinding), and with action-capable chat that would be dangerous. So every request is checked:
+- the `Host` must be `127.0.0.1`, `localhost` or `::1` (plus anything you list in `JARVIS_ALLOWED_HOSTS`);
+- a state-changing request (POST, PUT, PATCH, DELETE) that a browser marks as coming from another site (its `Origin` isn't a JARVIS page, is `null`, or `Sec-Fetch-Site` says `cross-site`) is refused with 403; programs that send no `Origin` (scripts, curl) are not browsers on another site and are unaffected;
+- responses carry a strict Content-Security-Policy, `X-Frame-Options: DENY`, `nosniff`, and no-referrer headers;
+- the wake-word WebSocket gets the same Host check and has its own same-site `Origin` check.
+
+**JARVIS refuses to be exposed to the network by accident.** It binds to `127.0.0.1`. If `JARVIS_HOST` is anything else,
+start-up stops with a clear message unless you also set `JARVIS_ALLOW_REMOTE_ACCESS=true` (then anyone who can reach the port can use
+JARVIS and everything it can do; computer control is switched off for non-local binds). Don't, unless you put it behind
+something that authenticates.
+
+**Sensitive actions always ask.** Every tool has a risk class (safe / sensitive / destructive); sensitive and destructive ones
+(closing apps, moving/renaming/deleting files, submitting web forms, keyboard/mouse input, workflows, calendar writes) wait for
+your explicit yes, shown with exactly what will happen, and the language model's output can never create an action: only your own
+words are read as commands. Files are limited to the folders in `JARVIS_FILES_ROOTS`, deletes go to the Recycle Bin, nothing is overwritten,
+the automated browser uses its own empty profile (never your passwords or cookies), keyboard/mouse control is off unless you enable
+it, and the red **Stop** button / Esc / saying “stop” halts everything. Details are in [Computer control](#computer-control-and-automation-phase-9).
+
+**Secrets.** No passwords are stored. The Google refresh token is encrypted with Windows DPAPI (tied to your account); client secrets
+and tokens are never returned by the API, logged or put in a prompt. Logs contain timings and counts, never message content or audio.
+`.env`, `data\`, models, databases, logs and backups are in `.gitignore` and are never committed.
+
+**Other hardening:** HTTPS connections verify certificates against the Windows certificate store; Office files from untrusted
+places are read with XML entity expansion refused; downloads of models must be HTTPS; a crashing request returns a plain JSON error
+and is logged without its contents.
+
+## Performance
+
+Measured on the reference machine (i7-1165G7, 16 GB, CPU only), before → after the Phase 10 work where something changed:
+
+| What | Result |
+|---|---|
+| Server start to ready | 3.25 s → **2.70 s** |
+| Database access (a read) | 14.8 ms → **0.002 ms** (one connection kept per thread instead of reopening it every call) |
+| Page load (UI visible) | ≈ 700 ms → **≈ 410–550 ms** |
+| First hands-free transcription | 4.5 s → **1.0 s** (speech models are prepared when hands-free is switched on, only if already downloaded) |
+| First spoken reply | 1.26 s → **0.43 s** |
+| Chat speed (qwen2.5:1.5b, CPU) | ≈ 19 tokens/s. Different thread counts and context sizes were measured and none beat the defaults, so they were left alone |
+| Idle | ≈ 90 MB RAM, ≈ 0.2 % CPU |
+| Listening for “Hey Jarvis” | ≈ 1 % of the whole CPU |
+| Speech model | `base.en`: a 5 s command transcribes in ≈ 0.9 s |
+| Shutdown | ≈ 1.2 s, clean, even with the page connected |
+
+Tips: `JARVIS_STT_MODEL=tiny.en` is ≈ 1.6× faster than `base.en`; turn off hands-free when you don't need it; turn on Windows
+“Animation effects: off” to stop the orb animation entirely.
+
+## Known limitations and testing status
+
+This section is deliberately blunt: it separates what a computer verified from what a person has verified.
+
+### Automated testing (done; repeat any time)
+
+- **Backend test suite:** `cd backend; .\.venv\Scripts\python.exe -m pytest` → **825 passed, 4 skipped (about 3 minutes)**. It covers the API, database and
+  migrations, memory, tasks and reminders, tools, the agent and its confirmations, file/app/browser automation (including real
+  Edge and a real Calculator), security, shutdown and failure handling, backup/restore and the health check, and real Piper /
+  wake-word models. The skipped tests are opt-in because they touch the real world: real keyboard and mouse input
+  (`JARVIS_TEST_DESKTOP=1`), a real notification (`JARVIS_TEST_REAL_TOAST=1`), the live internet (`JARVIS_TEST_LIVE_WEB=1`) and a
+  Wikipedia contact (`JARVIS_TEST_WEB_CONTACT`).
+- **Browser end-to-end runs** (a scripted real Microsoft Edge against a real backend, the real Ollama model and real Windows
+  features; scripts are not part of the repository): chat, voice states and error recovery **10/10**, hands-free wake word **17/17**,
+  memory/tasks/reminders **20/20** (including a real backend restart), tools and a real DuckDuckGo search **14/14**, computer
+  control and emergency Stop **17/17**. These used a **simulated microphone** (audio played from files).
+- **Desktop app:** launched through `scripts\run-desktop.ps1` (no console); the native window titled “JARVIS” opened, the backend
+  came up, and closing the window ended every process. Hands-free and speech inside the desktop window were checked in an
+  earlier phase with a simulated microphone.
+- **Install:** `scripts\setup.ps1` was run for real both on this working copy (re-run) and on a fresh copy without `.venv`,
+  `node_modules` or `data` (then the model download with the prefetch tool). *Pip's download cache was warm, so the time a first
+  install takes on a slow connection was not measured.*
+
+### Not verified by a human (no manual testing has been done)
+
+No person has sat at the machine and used JARVIS. That means these are **untested**:
+
+- **Speaking to it with a real microphone** (your voice, accent, room noise) and how the voices *sound* through real speakers. The wake-word
+  results are from synthetic speech; real-world accuracy will be lower. “Jarvis” alone and “Hey Travis” can trigger it.
+- That the **Windows notification is actually seen** (the test confirms the call succeeded; Focus Assist can hide toasts).
+- **Google Calendar / Gmail against a real Google account**: only tested against mocked Google endpoints.
+- **Keyboard and mouse control** in real applications (the opt-in real-input test was not run in this phase).
+- **Windows 10**, **8 GB RAM machines**, other CPUs, models other than `qwen2.5:1.5b` / `base.en` / `en_GB-alan-medium`.
+- Very long sessions (days). A few minutes' soak was measured; no memory growth was seen.
+- The **Wikipedia** search provider (needs your own contact; skipped) and the **SearXNG** provider.
+
+### Limitations by design
+
+- Windows only. Not designed for several users or for network access (it has no login: see [Privacy and security](#privacy-and-security)).
+- The chat model is small (1.5 B parameters) so it is fast on a CPU but makes mistakes; commands, tools, memory and confirmations are
+  handled by code, not by the model, for that reason. The model's output never becomes an action.
+- Internet search uses result snippets, not full pages, and depends on DuckDuckGo's page layout (a change there can break it until updated).
+- Google is read-only for mail; no sending, no editing or deleting of calendar events.
+- Not implemented: reading PDFs, screenshots, shutdown/restart, changing Windows settings, controlling programs that run as administrator.
+- Only one JARVIS window listens for the wake word at a time. Hands-free is always off when JARVIS starts.
+- Piper (the voice engine) is GPL-3.0 and the pre-trained wake-word models are CC BY-NC-SA 4.0 (non-commercial): fine for personal use, see above before distributing.
+
 ## Troubleshooting
 
+- **First, run `scripts\doctor.ps1`**: it checks everything below that can be checked and prints the fix for each problem.
+- **The desktop app doesn't appear**: run `scripts\run-desktop.ps1 -Console` to see the error, or read `data\logs\desktop-console.log`. If it can't start it shows a message box.
+- **“Forbidden host” / 403 in the browser or from a script**: JARVIS only answers requests addressed to `127.0.0.1`, `localhost` or `::1` and refuses requests from other websites. Use `http://127.0.0.1:8000`, or add the name to `JARVIS_ALLOWED_HOSTS` (e.g. `["jarvis.local"]`).
+- **JARVIS stops at start-up complaining about `JARVIS_HOST`**: it won't listen beyond this computer unless `JARVIS_ALLOW_REMOTE_ACCESS=true` (see Privacy and security).
+- **“The database failed its integrity check” at start-up**: JARVIS won't overwrite it. Run `scripts\restore.ps1` to list backups and restore one (see Backup and recovery).
+- **PowerShell says scripts are disabled**: `powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 -Desktop -Models`.
+- **Voice downloads fail or you're offline**: run `scripts\setup.ps1 -Models` once while online; the health check's “Offline readiness” line confirms when nothing more is needed.
 - **“Keyboard and mouse control is off”**: it is off by default. Set `JARVIS_AUTOMATION_DESKTOP=true` and restart if you want “type …”, “press …” and “click at …”.
 - **JARVIS asked “which one?”**: several apps or files matched; say the number (or press its button).
 - **“I can't see its window yet”** after opening an app: it was started, but no new window appeared within 6 seconds (it may still be loading, or be a background app).

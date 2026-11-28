@@ -24,6 +24,7 @@ from urllib.parse import urlencode
 
 import httpx
 
+from jarvis.core import tls
 from jarvis.tools.base import OK, Permission, Tool, ToolContext, ToolError, ToolResult
 
 logger = logging.getLogger("jarvis.google")
@@ -135,7 +136,7 @@ class GoogleAccount:
         return self._s.public_base_url.rstrip("/") + "/api/integrations/google/callback"
 
     def _client(self) -> httpx.AsyncClient:
-        return httpx.AsyncClient(timeout=15.0, transport=self._transport)
+        return httpx.AsyncClient(timeout=15.0, transport=self._transport, verify=False if self._transport is not None else tls.context())
 
     # ---- the consent flow
     def begin(self) -> str:
@@ -283,7 +284,8 @@ async def _gmail_unread(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     for m in msgs:
         d = await ctx.google.api("GET", f"{GMAIL_URL}/{m['id']}", params=[("format", "metadata"), ("metadataHeaders", "From"), ("metadataHeaders", "Subject")])
         h = {x["name"]: x["value"] for x in d.get("payload", {}).get("headers", [])}
-        lines.append(f"- {h.get('From', '?').split('<')[0].strip(' \"')}: {h.get('Subject', '(no subject)')}")
+        sender = h.get("From", "?").split("<")[0].strip(' "')
+        lines.append(f"- {sender}: {h.get('Subject', '(no subject)')}")
     return ToolResult(OK, f"{len(msgs)} unread shown", f"You have about {total} unread. The latest {len(msgs)}:\n" + "\n".join(lines), data={"count": total})
 
 

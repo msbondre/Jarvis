@@ -18,7 +18,7 @@ from threading import Event
 from xml.etree import ElementTree as ET
 
 from jarvis.automation.journal import Journal
-from jarvis.automation.paths import PathGuard, safe_name
+from jarvis.automation.paths import PathGuard
 from jarvis.tools.base import ToolError
 
 TEXT_EXT = {".txt", ".md", ".csv", ".json", ".log", ".xml", ".html", ".htm", ".ini", ".yaml", ".yml", ".py", ".js", ".ts", ".css", ".sql", ".rtf"}
@@ -54,6 +54,15 @@ def _zip_member(z: zipfile.ZipFile, name: str) -> bytes:
     return data
 
 
+def _safe_xml(data: bytes) -> ET.Element:
+    """Parse XML from a document we did not write. Real Office files never contain a DTD or entity declarations;
+    an attacker's does (to expand a few bytes into gigabytes), so anything that has one is refused outright."""
+    head = data[:4096].upper()
+    if b"<!DOCTYPE" in head or b"<!ENTITY" in data.upper():
+        raise ToolError("That document contains unsafe XML, so I won't open it.")
+    return ET.fromstring(data)  # noqa: S314 - DTD/entities were refused above
+
+
 def read_document(path: Path, max_chars: int = 4000) -> tuple[str, bool]:
     """(text, truncated). Plain-text types, .docx, .xlsx and .pptx. Other formats (pdf, images) are not supported."""
     ext = path.suffix.lower()
@@ -83,13 +92,13 @@ def _office_text(z: zipfile.ZipFile, ext: str) -> str:
         return "\n\n".join(f"Slide {i}: " + " ".join(re.findall(r"<a:t>([^<]*)</a:t>", _zip_member(z, n).decode("utf-8", errors="replace"))) for i, n in enumerate(slides, 1))
     shared = []  # .xlsx
     if "xl/sharedStrings.xml" in names:
-        root = ET.fromstring(_zip_member(z, "xl/sharedStrings.xml"))
+        root = _safe_xml(_zip_member(z, "xl/sharedStrings.xml"))
         shared = ["".join(t.text or "" for t in si.iter() if t.tag.endswith("}t")) for si in root if si.tag.endswith("}si")]
     sheet = next((n for n in sorted(names) if n.startswith("xl/worksheets/sheet")), None)
     if sheet is None:
         return ""
     rows = []
-    for row in ET.fromstring(_zip_member(z, sheet)).iter():
+    for row in _safe_xml(_zip_member(z, sheet)).iter():
         if row.tag.endswith("}row"):
             cells = []
             for c in row:

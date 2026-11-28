@@ -17,7 +17,32 @@ import uvicorn
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 
+from jarvis.core import lifecycle  # noqa: E402
 from jarvis.core.config import get_settings  # noqa: E402
+
+
+def attach_console_log() -> bool:
+    """Under pythonw.exe (the no-console launch) there is no stdout/stderr, and libraries that print or log to them
+    (uvicorn's log setup calls stderr.isatty()) crash at start-up with nothing to read. Give them a log file instead.
+    Returns True when there was no console (so a fatal error should be shown in a dialog)."""
+    if sys.stdout is not None and sys.stderr is not None:
+        return False
+    logs = get_settings().data_dir / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    stream = open(logs / "desktop-console.log", "a", buffering=1, encoding="utf-8", errors="replace")  # noqa: SIM115 - lives for the whole process
+    sys.stdout = sys.stdout or stream
+    sys.stderr = sys.stderr or stream
+    return True
+
+
+def show_fatal(message: str) -> None:
+    """A dialog for the no-console launch, where a printed error would never be seen."""
+    try:
+        import ctypes
+
+        ctypes.windll.user32.MessageBoxW(None, message, "JARVIS could not start", 0x10)
+    except Exception:  # noqa: BLE001 - nothing more can be done
+        pass
 
 
 def backend_up(url: str) -> bool:
@@ -33,7 +58,7 @@ def start_backend(settings) -> uvicorn.Server | None:
     if backend_up(url):
         return None
     server = uvicorn.Server(
-        uvicorn.Config("jarvis.main:app", host=settings.host, port=settings.port, log_level="warning")
+        uvicorn.Config("jarvis.main:app", host=settings.host, port=settings.port, log_level="warning", timeout_graceful_shutdown=3)
     )
     threading.Thread(target=server.run, daemon=True).start()
     for _ in range(50):  # wait up to ~10 s
@@ -49,6 +74,7 @@ def main() -> int:
     args = parser.parse_args()
 
     settings = get_settings()
+    settings.check_bind()
     url = f"http://{settings.host}:{settings.port}"
     server = start_backend(settings)
 
@@ -77,9 +103,26 @@ def main() -> int:
     # decision and the user's voice settings survive restarts. Kept in data/ (git-ignored).
     webview.start(private_mode=False, storage_path=str(settings.data_dir / "webview"))
     if server:
+        lifecycle.shutting_down.set()
         server.should_exit = True
     return 0
 
 
+def run() -> int:
+    windowless = attach_console_log()
+    try:
+        return main()
+    except SystemExit:
+        raise
+    except Exception as exc:  # noqa: BLE001 - last line of defence: say what went wrong instead of vanishing
+        import traceback
+
+        traceback.print_exc()
+        if windowless:
+            log = get_settings().data_dir / "logs" / "desktop-console.log"
+            show_fatal(f"{type(exc).__name__}: {exc}\n\nDetails: {log}\nTo diagnose, run scripts\\doctor.ps1")
+        return 1
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(run())

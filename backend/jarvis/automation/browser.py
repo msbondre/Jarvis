@@ -138,7 +138,7 @@ class Browser:
         if self._s.browser_headless:
             args.append("--headless=new")
         self._proc = subprocess.Popen(args + ["about:blank"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # list args: no shell
-        async with httpx.AsyncClient(timeout=2.0) as c:
+        async with httpx.AsyncClient(timeout=2.0, verify=False) as c:  # plain http to the browser on 127.0.0.1: no TLS to set up
             for _ in range(60):
                 try:
                     pages = [t for t in (await c.get(f"http://127.0.0.1:{self._port}/json/list")).json() if t.get("type") == "page"]

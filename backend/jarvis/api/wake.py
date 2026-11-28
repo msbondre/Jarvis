@@ -26,6 +26,20 @@ router = APIRouter(prefix="/wake", tags=["wake word"])
 MAX_FRAME_BYTES = 64 * 1024  # 2 s of audio; real frames are 2.5 KB
 
 
+_BACKGROUND: set[asyncio.Task] = set()
+
+
+async def _warm_speech(state) -> None:
+    # Only models that are ALREADY on disk: this must never start a download behind the user's back.
+    for service, on_disk in ((state.stt, "model_downloaded"), (state.tts, "voice_downloaded")):
+        try:
+            if not service.status().get(on_disk):
+                continue
+            await asyncio.to_thread(service.warm_up)
+        except Exception as exc:  # noqa: BLE001 - best effort: voice still loads on first use if this fails
+            logger.info("speech warm-up skipped: %s", type(exc).__name__)
+
+
 @router.get("/status")
 async def wake_status(request: Request) -> dict:
     """Is the wake word available, which model/phrase, is a window listening, and the command-capture timings."""
@@ -60,6 +74,12 @@ async def wake_ws(ws: WebSocket) -> None:
         return
 
     try:
+        # Hands-free means a spoken command is coming: load the speech-recognition and voice models NOW, in the background,
+        # so the first command doesn't wait ~5 s for them (measured: 4.5 s + 1.3 s of one-time loading). Nothing is loaded
+        # unless you turn hands-free on, and a failure here can never affect listening.
+        warm = asyncio.create_task(_warm_speech(ws.app.state))
+        _BACKGROUND.add(warm)  # keep a reference: a task nobody holds can be garbage-collected mid-run
+        warm.add_done_callback(_BACKGROUND.discard)
         await ws.send_json(
             {
                 "type": "ready",

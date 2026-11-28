@@ -18,6 +18,7 @@ from urllib.parse import parse_qs, quote, urlparse
 import httpx
 
 from jarvis.brain.facts import secret_reason
+from jarvis.core import tls
 from jarvis.tools.base import OK, Permission, Tool, ToolContext, ToolError, ToolResult
 
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) JARVIS-local-search"  # generic: carries nothing about you
@@ -129,7 +130,8 @@ async def _web_search(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     s = ctx.settings
     errors: list[str] = []
     empty = failed = False  # a provider answered with nothing / a provider could not be reached
-    async with httpx.AsyncClient(timeout=s.web_timeout_seconds, headers={"User-Agent": USER_AGENT}, follow_redirects=True, transport=ctx.http_transport) as c:
+    async with httpx.AsyncClient(timeout=s.web_timeout_seconds, headers={"User-Agent": USER_AGENT}, follow_redirects=True, transport=ctx.http_transport,
+                                 verify=False if ctx.http_transport is not None else tls.context()) as c:  # verified TLS, built once and shared
         for name in s.web_providers:
             fn = PROVIDERS.get(name)
             if fn is None:

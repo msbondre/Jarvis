@@ -4,8 +4,10 @@ All persistent data (conversations, memories, tasks/reminders) lives in ONE loca
 Schema changes are append-only entries in MIGRATIONS - never edit a released migration.
 """
 
+import contextlib
 import logging
 import sqlite3
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
@@ -119,9 +121,10 @@ MIGRATIONS: list[tuple[int, str]] = [
 
 
 # ----------------------------------------------------------------------------- connections
-def connect(path: Path) -> sqlite3.Connection:
+def connect(path: Path, shared: bool = False) -> sqlite3.Connection:
+    """A new connection. `shared=True` is for the long-lived per-thread connections Database keeps."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path, timeout=10)
+    conn = sqlite3.connect(path, timeout=10, check_same_thread=not shared)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
@@ -129,31 +132,72 @@ def connect(path: Path) -> sqlite3.Connection:
 
 
 class Database:
-    """Opens a short-lived connection per operation (a few tenths of a millisecond): simple, thread-safe, and
-    nothing is ever left open between calls - so a crash or restart can't lose or lock anything."""
+    """One long-lived connection PER THREAD, created on first use and reused afterwards.
+
+    Opening a SQLite file costs about 14 ms on Windows (measured: file open + virus scanning), against 0.002 ms for a
+    query on an open connection, so opening one per operation made every memory, task or chat call 15 ms slower.
+    Each thread only ever touches its own connection, so this stays thread-safe. Commits are durable at once (WAL), so
+    keeping the connection open risks nothing; call close() at shutdown to release the file.
+    """
 
     def __init__(self, path: Path):
         self.path = path
+        self._local = threading.local()
+        self._all: list[sqlite3.Connection] = []
+        self._lock = threading.Lock()
+
+    def _conn(self) -> sqlite3.Connection:
+        conn = getattr(self._local, "conn", None)
+        if conn is None:
+            conn = connect(self.path, shared=True)
+            self._local.conn = conn
+            with self._lock:
+                self._all.append(conn)
+        return conn
+
+    def _drop(self) -> None:
+        """Forget this thread's connection (it broke or the file changed underneath it); the next call reconnects."""
+        conn, self._local.conn = getattr(self._local, "conn", None), None
+        if conn is not None:
+            with contextlib.suppress(sqlite3.Error):
+                conn.close()
+            with self._lock:
+                if conn in self._all:
+                    self._all.remove(conn)
+
+    def close(self) -> None:
+        """Close every connection (all threads). Safe to call more than once; the Database can still be used afterwards."""
+        with self._lock:
+            conns, self._all = self._all, []
+        for c in conns:
+            with contextlib.suppress(sqlite3.Error):
+                c.close()
+        self._local = threading.local()
 
     @contextmanager
     def tx(self) -> Iterator[sqlite3.Connection]:
         """A transaction: committed if the block succeeds, rolled back if it raises."""
-        conn = connect(self.path)
+        conn = self._conn()
         try:
             yield conn
             conn.commit()
-        except BaseException:
-            conn.rollback()
+        except sqlite3.ProgrammingError:  # a closed or broken connection: drop it so the next call starts fresh
+            self._drop()
             raise
-        finally:
-            conn.close()
+        except BaseException:
+            with contextlib.suppress(sqlite3.Error):
+                conn.rollback()
+            raise
 
     def all(self, sql: str, params: tuple | dict = ()) -> list[sqlite3.Row]:
-        conn = connect(self.path)
-        try:
-            return conn.execute(sql, params).fetchall()
-        finally:
-            conn.close()
+        for attempt in (1, 2):
+            try:
+                return self._conn().execute(sql, params).fetchall()
+            except sqlite3.ProgrammingError:  # closed underneath us: reconnect once
+                self._drop()
+                if attempt == 2:
+                    raise
+        raise AssertionError("unreachable")
 
     def one(self, sql: str, params: tuple | dict = ()) -> sqlite3.Row | None:
         rows = self.all(sql, params)

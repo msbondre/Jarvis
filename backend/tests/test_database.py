@@ -176,3 +176,92 @@ def test_full_text_index_follows_inserts_updates_and_deletes(tmp_path):
     with d.tx() as c:
         c.execute("DELETE FROM memories")
     assert hits("cat") == []
+
+
+# ------------------------------------------------------------------------- long-lived per-thread connections
+def test_a_thread_reuses_its_connection_and_other_threads_get_their_own(tmp_path):
+    import threading
+
+    db_path = tmp_path / "j.db"
+    init_db(db_path)
+    db = Database(db_path)
+    first = db._conn()
+    assert db._conn() is first and db.one("SELECT 1 AS x")["x"] == 1 and db._conn() is first  # reused, not reopened
+    seen = []
+    t = threading.Thread(target=lambda: seen.append(db._conn()))
+    t.start()
+    t.join()
+    assert seen[0] is not first  # a connection is never shared between threads
+    db.close()
+
+
+def test_reads_are_orders_of_magnitude_faster_than_opening_a_connection_each_time(tmp_path):
+    import time
+
+    db_path = tmp_path / "j.db"
+    init_db(db_path)
+    db = Database(db_path)
+    db.one("SELECT 1")
+    t0 = time.perf_counter()
+    for _ in range(200):
+        db.one("SELECT COUNT(*) AS n FROM memories")
+    per_call_ms = (time.perf_counter() - t0) / 200 * 1000
+    assert per_call_ms < 2.0, f"{per_call_ms:.2f} ms per read (opening a connection each time costs ~14 ms on Windows)"
+    db.close()
+
+
+def test_a_failed_transaction_rolls_back_and_the_connection_keeps_working(tmp_path):
+    db_path = tmp_path / "j.db"
+    init_db(db_path)
+    db = Database(db_path)
+    with pytest.raises(sqlite3.IntegrityError):
+        with db.tx() as c:
+            c.execute("INSERT INTO tasks (kind, title, created_at, updated_at) VALUES ('task','ok','x','x')")
+            c.execute("INSERT INTO tasks (kind, title, created_at, updated_at) VALUES ('bogus','bad','x','x')")  # violates the CHECK
+    assert db.one("SELECT COUNT(*) AS n FROM tasks")["n"] == 0  # the first insert was undone with it
+    with db.tx() as c:
+        c.execute("INSERT INTO tasks (kind, title, created_at, updated_at) VALUES ('task','fine','x','x')")
+    assert db.one("SELECT COUNT(*) AS n FROM tasks")["n"] == 1
+    db.close()
+
+
+def test_committed_data_is_visible_to_other_connections_at_once(tmp_path):
+    db_path = tmp_path / "j.db"
+    init_db(db_path)
+    writer, reader = Database(db_path), Database(db_path)
+    assert reader.one("SELECT COUNT(*) AS n FROM tasks")["n"] == 0  # the reader's connection is already open
+    with writer.tx() as c:
+        c.execute("INSERT INTO tasks (kind, title, created_at, updated_at) VALUES ('task','seen','x','x')")
+    assert reader.one("SELECT COUNT(*) AS n FROM tasks")["n"] == 1
+    writer.close()
+    reader.close()
+
+
+def test_close_releases_the_file_and_the_database_stays_usable(tmp_path):
+    db_path = tmp_path / "j.db"
+    init_db(db_path)
+    db = Database(db_path)
+    db.one("SELECT 1")
+    db.close()
+    db.close()  # twice is harmless
+    moved = tmp_path / "moved.db"
+    db_path.rename(moved)
+    moved.rename(db_path)
+    assert db.one("SELECT 1 AS x")["x"] == 1  # and it simply reconnects when used again
+    db.close()
+
+
+def test_a_connection_closed_underneath_is_replaced_transparently(tmp_path):
+    db_path = tmp_path / "j.db"
+    init_db(db_path)
+    db = Database(db_path)
+    db._conn().close()  # something closed it behind our back
+    assert db.one("SELECT 1 AS x")["x"] == 1
+    db._conn().close()
+    with pytest.raises(sqlite3.ProgrammingError):  # a transaction on a dead connection fails that one call...
+        with db.tx():
+            pass
+    with db.tx() as c:  # ...and the next one gets a fresh connection
+        c.execute("INSERT INTO tasks (kind, title, created_at, updated_at) VALUES ('task','after','x','x')")
+    assert db.one("SELECT COUNT(*) AS n FROM tasks")["n"] == 1
+    db.close()

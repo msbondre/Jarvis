@@ -1,7 +1,9 @@
 """FastAPI application factory."""
 
 import asyncio
+import contextlib
 import logging
+import sqlite3
 import time
 from collections.abc import Callable
 from contextlib import asynccontextmanager
@@ -23,6 +25,7 @@ from jarvis.brain.commands import CommandHandler
 from jarvis.core.config import Settings, get_settings
 from jarvis.core.errors import JarvisError
 from jarvis.core.logging import setup_logging
+from jarvis.core.security import LocalOnlyGuard
 from jarvis.db.database import Database, init_db
 from jarvis.integrations.google import GoogleAccount, SecretStore
 from jarvis.services.conversations import ConversationStore
@@ -59,7 +62,12 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.started_at = time.time()
-        version = init_db(settings.database_path, settings.backup_keep)
+        try:
+            version = init_db(settings.database_path, settings.backup_keep)
+        except sqlite3.DatabaseError as exc:  # corrupt or not a database: say what to do instead of a stack trace
+            logger.critical("The database %s can't be opened (%s). Restore a copy from %s (scripts\\restore.ps1) or move the file away to start fresh.",
+                            settings.database_path, type(exc).__name__, settings.database_path.parent / "backups")
+            raise RuntimeError(f"Database problem: {settings.database_path} can't be opened. See the log for how to recover.") from exc
         db = Database(settings.database_path)
         st = app.state
         st.memory = MemoryService(db, settings) if settings.memory_enabled else None
@@ -90,26 +98,25 @@ def create_app(
         app.state.wake = WakeWord(settings, wake_models_factory)  # loads nothing until a window enables listening
         logger.info("%s %s started (db schema v%s)", settings.app_name, __version__, version)
 
-        status = await app.state.ollama.status()
-        if not status["ok"]:
-            logger.warning("Ollama not reachable at %s (%s)", status["url"], status.get("error"))
-        elif not status["model_available"]:
-            logger.warning(
-                "Ollama is up but model '%s' is not installed. Run: ollama pull %s",
-                settings.ollama_model,
-                settings.ollama_model,
-            )
-        else:
-            logger.info("Ollama ready, model '%s' available", settings.ollama_model)
+        async def report_ollama() -> None:  # in the background: a slow or absent Ollama must never delay JARVIS starting
+            status = await app.state.ollama.status()
+            if not status["ok"]:
+                logger.warning("Ollama not reachable at %s (%s)", status["url"], status.get("error"))
+            elif not status["model_available"]:
+                logger.warning("Ollama is up but model '%s' is not installed. Run: ollama pull %s", settings.ollama_model, settings.ollama_model)
+            else:
+                logger.info("Ollama ready, model '%s' available", settings.ollama_model)
+
+        ollama_report = asyncio.create_task(report_ollama())
         yield
+        ollama_report.cancel()
         await st.automation.close()  # stops any running automation and closes the automated browser
         if scheduler_task is not None:
             scheduler_task.cancel()
-            try:
+            with contextlib.suppress(asyncio.CancelledError):
                 await scheduler_task
-            except asyncio.CancelledError:
-                pass
         await client.aclose()
+        db.close()  # releases the database file (it would otherwise stay locked until the process ends)
         logger.info("%s stopped", settings.app_name)
 
     app = FastAPI(title=f"{settings.app_name} API", version=__version__, lifespan=lifespan)
@@ -121,6 +128,16 @@ def create_app(
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    # added last = outermost: checked before anything else (Host + Origin rules, security headers; see core/security.py)
+    app.add_middleware(LocalOnlyGuard, allowed_hosts=settings.allowed_hosts, allowed_origins=settings.cors_origins)
+    if not settings.is_loopback:
+        logger.warning("JARVIS is listening on %s, not only on this computer. The API has NO login. Computer control is disabled.", settings.host)
+
+    @app.exception_handler(Exception)
+    async def unexpected_error_handler(request: Request, exc: Exception) -> JSONResponse:
+        # never leak a stack trace (paths, code, data) to the client; the log records what failed and where, not the content
+        logger.error("unhandled %s on %s %s", type(exc).__name__, request.method, request.url.path)
+        return JSONResponse(status_code=500, content={"error": {"code": "internal_error", "message": "Something went wrong inside JARVIS. The details are in the log."}})
 
     @app.exception_handler(JarvisError)
     async def jarvis_error_handler(request: Request, exc: JarvisError) -> JSONResponse:
@@ -148,4 +165,15 @@ def create_app(
     return app
 
 
-app = create_app()
+_app: FastAPI | None = None
+
+
+def __getattr__(name: str):
+    """`uvicorn jarvis.main:app` builds the application on first use. Merely importing this module (tests, tools, scripts)
+    must have no side effects: it used to configure logging against your real data folder and open its log file."""
+    global _app
+    if name == "app":
+        if _app is None:
+            _app = create_app()
+        return _app
+    raise AttributeError(name)

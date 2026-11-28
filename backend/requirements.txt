@@ -1,6 +1,7 @@
 # Phase 1 runtime dependencies (kept deliberately minimal)
 fastapi>=0.115
 uvicorn[standard]>=0.30
+websockets>=12  # the wake-word socket and the browser-automation protocol import it directly (it also ships inside uvicorn[standard])
 pydantic-settings>=2.4
 httpx>=0.27
 # Phase 3: local speech-to-text. av is capped because faster-whisper 1.2.x breaks on PyAV >= 17

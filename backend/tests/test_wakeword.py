@@ -440,3 +440,72 @@ def test_real_models_hear_hey_jarvis_but_not_other_things():
     assert triggers(_say("Hello there, how are you doing today?")) == 0
     assert triggers(np.zeros(16000 * 5, "<i2")) == 0
     assert triggers(np.random.default_rng(1).normal(0, 3000, 16000 * 5).astype("<i2")) == 0  # loud white noise
+
+
+# ----------------------------------------------------------------- the speech models are prepared when hands-free starts
+def _speech_app(tmp_path, stt_factory, tts_factory, downloaded=True):
+    s = Settings(data_dir=tmp_path, frontend_dist=tmp_path / "x", stt_model_dir=tmp_path / "stt", tts_model_dir=tmp_path / "tts", wake_model_dir=tmp_path / "wake")
+    if downloaded:  # what a real one-time download leaves on disk
+        (s.stt_model_dir / f"models--Systran--faster-whisper-{s.stt_model}").mkdir(parents=True)
+        s.tts_model_dir.mkdir(parents=True)
+        (s.tts_model_dir / f"{s.tts_voice}.onnx").write_bytes(b"x")
+        (s.tts_model_dir / f"{s.tts_voice}.onnx.json").write_text("{}")
+    return create_app(s, stt_model_factory=stt_factory, tts_engine_factory=tts_factory, wake_models_factory=lambda st, m: FakeModels())
+
+
+def test_hands_free_prepares_speech_recognition_and_voice_in_the_background(tmp_path):
+    import time as _time
+
+    from test_stt import FakeModel
+    from test_tts import FakeEngine
+
+    stt_loads, tts_loads = [], []
+    app = _speech_app(tmp_path, lambda st: stt_loads.append(1) or FakeModel(), lambda st, v: tts_loads.append(v) or FakeEngine(v))
+    with TestClient(app) as c:
+        assert not c.app.state.stt.status()["loaded"] and stt_loads == [] and tts_loads == []  # a plain startup loads nothing
+        with c.websocket_connect("/api/wake/ws") as ws:
+            assert ws.receive_json()["type"] == "ready"
+            for _ in range(60):
+                if stt_loads and tts_loads:
+                    break
+                _time.sleep(0.05)
+            assert stt_loads == [1] and len(tts_loads) == 1  # the user is about to speak: both models are loading now
+            assert c.app.state.stt.status()["loaded"]
+            ws.send_json({"type": "ping"})
+            assert ws.receive_json() == {"type": "pong"}  # and listening works normally meanwhile
+
+
+def test_hands_free_never_starts_a_download_to_prepare_speech(tmp_path):
+    import time as _time
+
+    from test_stt import FakeModel
+    from test_tts import FakeEngine
+
+    stt_loads, tts_loads = [], []
+    app = _speech_app(tmp_path, lambda st: stt_loads.append(1) or FakeModel(), lambda st, v: tts_loads.append(v) or FakeEngine(v), downloaded=False)
+    with TestClient(app) as c, c.websocket_connect("/api/wake/ws") as ws:
+        assert ws.receive_json()["type"] == "ready"
+        _time.sleep(0.5)
+        assert stt_loads == [] and tts_loads == []  # models not on disk: nothing is fetched or loaded behind the user's back
+        ws.send_json({"type": "ping"})
+        assert ws.receive_json() == {"type": "pong"}
+
+
+def test_a_failing_speech_loader_never_breaks_listening(tmp_path):
+    from test_tts import FakeEngine
+
+    def broken(settings):
+        raise RuntimeError("model file is damaged")
+
+    app = _speech_app(tmp_path, broken, lambda st, v: FakeEngine(v))
+    with TestClient(app) as c, c.websocket_connect("/api/wake/ws") as ws:
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_json({"type": "ping"})
+        assert ws.receive_json() == {"type": "pong"}  # the wake-word session is unaffected
+
+
+def test_model_downloads_refuse_plain_http_to_the_internet(tmp_path):
+    for bad in ("http://example.com/m.onnx", "ftp://example.com/m.onnx", "file:///C:/Windows/win.ini"):
+        with pytest.raises(ValueError, match="https"):
+            _download(bad, tmp_path / "m.onnx")
+    assert not (tmp_path / "m.onnx").exists()

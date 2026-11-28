@@ -15,6 +15,7 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
+from jarvis.core import lifecycle
 from jarvis.core.errors import ConfirmationRequiredError, InvalidInputError, NotFoundError
 from jarvis.core.timeutil import utcnow
 from jarvis.services.memory import CATEGORIES
@@ -223,12 +224,17 @@ async def events(request: Request) -> StreamingResponse:
     async def stream() -> AsyncIterator[str]:
         try:
             yield _sse({"type": "ready"})
-            while True:
+            quiet = 0
+            while not lifecycle.shutting_down.is_set():  # ends by itself when JARVIS is asked to stop
                 try:
-                    event = await asyncio.wait_for(queue.get(), timeout=15)
+                    event = await asyncio.wait_for(queue.get(), timeout=1)
+                    quiet = 0
                     yield _sse(event)
                 except asyncio.TimeoutError:
-                    yield ": keep-alive\n\n"
+                    quiet += 1
+                    if quiet >= 15:  # a comment line every ~15 s keeps proxies and the browser from giving up on the stream
+                        quiet = 0
+                        yield ": keep-alive\n\n"
         finally:
             bus.unsubscribe(queue)
 

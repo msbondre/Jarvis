@@ -17,6 +17,7 @@ import logging
 import os
 import threading
 import time
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -174,6 +175,9 @@ class WakeDetector:
 
 # ------------------------------------------------------------------------- service
 def _download(url: str, dest: Path) -> None:
+    parsed = urllib.parse.urlparse(url)
+    if not (parsed.scheme == "https" or (parsed.scheme == "http" and parsed.hostname in ("127.0.0.1", "localhost"))):  # loopback http is fine (tests)
+        raise ValueError("model downloads must use https")
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_suffix(dest.suffix + ".part")
     with urllib.request.urlopen(url, timeout=30) as resp, open(part, "wb") as f:  # noqa: S310 (fixed https URL)

@@ -51,6 +51,8 @@ class AutomationHub:
         s = self.settings
         if not s.automation_enabled:
             return "Computer control is turned off (JARVIS_AUTOMATION_ENABLED=false)."
+        if not s.is_loopback:
+            return "Computer control is disabled while JARVIS accepts connections from other computers."
         if kind == "browser" and not s.automation_browser:
             return "Browser automation is turned off (JARVIS_AUTOMATION_BROWSER=false)."
         if kind == "desktop" and not s.automation_desktop:

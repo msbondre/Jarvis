@@ -5,14 +5,17 @@ JarvisError subclass so callers never see raw httpx exceptions. Message *content
 logged (privacy) - only metadata such as model, message count, token counts and timings.
 """
 
+import asyncio
 import json
 import logging
+import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 
 import httpx
 
 from jarvis.core.config import Settings
+from jarvis.core.tls import verify_for
 from jarvis.core.errors import (
     OllamaError,
     OllamaModelNotFoundError,
@@ -34,7 +37,7 @@ def make_client(settings: Settings, transport: httpx.AsyncBaseTransport | None =
         write=10.0,
         pool=5.0,
     )
-    return httpx.AsyncClient(base_url=settings.ollama_base_url, timeout=timeout, transport=transport)
+    return httpx.AsyncClient(base_url=settings.ollama_base_url, timeout=timeout, transport=transport, verify=verify_for(settings.ollama_base_url))
 
 
 @dataclass
@@ -77,14 +80,28 @@ class OllamaService:
     def __init__(self, client: httpx.AsyncClient, settings: Settings):
         self._client = client
         self._settings = settings
+        self._status_lock = asyncio.Lock()
+        self._status_cache: tuple[float, dict] | None = None
 
     @property
     def model(self) -> str:
         return self._settings.ollama_model
 
     # ------------------------------------------------------------------ status
+    STATUS_TTL = 1.5  # seconds: /api/health and /api/chat/status both probe, and the UI polls, so share one answer
+
     async def status(self) -> dict:
-        """Connection + model availability. Never raises."""
+        """Connection + model availability. Never raises. Answers within STATUS_TTL seconds share one probe, which also
+        keeps a stopped Ollama from making every status call wait out the connection timeout."""
+        async with self._status_lock:
+            cached = self._status_cache
+            if cached is not None and time.monotonic() - cached[0] < self.STATUS_TTL:
+                return dict(cached[1])
+            fresh = await self._probe()
+            self._status_cache = (time.monotonic(), fresh)
+            return dict(fresh)
+
+    async def _probe(self) -> dict:
         url = str(self._client.base_url).rstrip("/")
         result = {
             "ok": False,

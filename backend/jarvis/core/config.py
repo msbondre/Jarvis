@@ -22,6 +22,10 @@ class Settings(BaseSettings):
     # Bind to loopback only: JARVIS never listens on the network by default (privacy).
     host: str = "127.0.0.1"
     port: int = 8000
+    # JARVIS has no login, so it refuses to listen on anything but this computer unless you explicitly allow it. Allowing
+    # it also switches computer control off, because anyone who can reach the API could otherwise drive your PC.
+    allow_remote_access: bool = False
+    allowed_hosts: list[str] = []  # extra Host names the API answers to (besides 127.0.0.1 / localhost / ::1)
     log_level: str = "INFO"
 
     data_dir: Path = PROJECT_ROOT / "data"
@@ -144,6 +148,19 @@ class Settings(BaseSettings):
     frontend_dist: Path = PROJECT_ROOT / "frontend" / "dist"
     # Extra origins allowed for the Vite dev server.
     cors_origins: list[str] = ["http://127.0.0.1:5173", "http://localhost:5173"]
+
+    @property
+    def is_loopback(self) -> bool:
+        return self.host.strip().lower() in ("127.0.0.1", "localhost", "::1")
+
+    def check_bind(self) -> None:
+        """Refuse to start listening on the network by accident (the API has no authentication)."""
+        if not self.is_loopback and not self.allow_remote_access:
+            raise SystemExit(
+                f"Refusing to listen on {self.host}: JARVIS has no login, so anyone on your network could use it.\n"
+                "Use JARVIS_HOST=127.0.0.1 (the default), or set JARVIS_ALLOW_REMOTE_ACCESS=true if you really mean it "
+                "(computer control is then disabled)."
+            )
 
     @property
     def database_path(self) -> Path:

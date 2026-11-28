@@ -9,11 +9,11 @@ import os
 import re
 import time
 from pathlib import Path
-from typing import Any
 
 from jarvis.automation import apps, files
 from jarvis.automation import browser as br
 from jarvis.automation.desktop import check_text, own_window, parse_keys
+from jarvis.automation.paths import safe_name
 from jarvis.tools.base import (
     DESTRUCTIVE, OK, SENSITIVE, Ambiguous, NotFound, Permission, Tool, ToolContext, ToolError, ToolResult,
 )
@@ -250,7 +250,7 @@ def _parent(hub, a: dict) -> Path:
 
 def _mkdir_prepare(ctx, a):
     hub = _hub(ctx)
-    return {**a, "parent": str(_parent(hub, a)), "name": files.safe_name(a.get("name", ""))}
+    return {**a, "parent": str(_parent(hub, a)), "name": safe_name(a.get("name", ""))}
 
 
 def _mkdir(ctx, a):
@@ -277,7 +277,7 @@ def _target_prepare(kind: str = "any"):
 
 def _rename_prepare(ctx, a):
     a = _target_prepare()(ctx, a)
-    new = files.safe_name(a.get("new_name", ""))
+    new = safe_name(a.get("new_name", ""))
     p = Path(a["path"])
     if new.lower() == p.name.lower():
         raise ToolError("It already has that name.")
@@ -400,7 +400,7 @@ async def _b_open(ctx, a):
         await br.check_url(snap["url"], ctx.settings.automation_allow_local_urls)
     except ToolError:
         await hub.browser.goto("about:blank")
-        raise ToolError("That page redirected somewhere I don't open (a local or private address), so I went back.")
+        raise ToolError("That page redirected somewhere I don't open (a local or private address), so I went back.") from None
     return ToolResult(OK, f"opened {urlhost(snap['url'])}", _page_text(snap, f"Opened “{snap['title'] or snap['url']}”."), data={"url": snap["url"], "title": snap["title"], "elements": len(snap["elements"])})
 
 

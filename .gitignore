@@ -14,3 +14,24 @@ data/
 
 # Secrets / local config
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Models, recordings, backups and logs must never be committed
+*.onnx
+*.gguf
+*.safetensors
+*.bin
+*.wav
+*.db
+*.db-wal
+*.db-shm
+*.log
+
+# Editor / OS
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
