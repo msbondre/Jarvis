@@ -1,12 +1,18 @@
 """The tool registry: discovery plus the one place where permissions are enforced."""
 
 import asyncio
+import dataclasses
 import inspect
 import logging
 import time
 from typing import Any
 
-from jarvis.tools.base import DENIED, ERROR, NEEDS_CONFIRMATION, UNAVAILABLE, Tool, ToolContext, ToolError, ToolResult
+from jarvis.tools.base import (
+    DENIED, ERROR, NEEDS_CHOICE, NEEDS_CONFIRMATION, UNAVAILABLE, Ambiguous, NotFound, Permission, Tool, ToolContext, ToolError, ToolResult,
+)
+
+# tools that act on the computer: each execution is tracked as a run (status display, audit log, Stop button)
+TRACKED = {Permission.FILES_WRITE, Permission.SYSTEM, Permission.BROWSER, Permission.DESKTOP_INPUT}
 
 logger = logging.getLogger("jarvis.tools")
 
@@ -59,21 +65,53 @@ class ToolRegistry:
         reason = tool.unavailable(ctx) if tool.unavailable else None
         if reason:
             return done(ToolResult(UNAVAILABLE, "unavailable", reason))
+        ctx = dataclasses.replace(ctx, confirmed=confirmed)  # tools that decide mid-way (a risky click) can see the yes
+        if tool.prepare is not None and not args.get("_prepared"):
+            try:
+                value = tool.prepare(ctx, dict(args))
+                args = await value if inspect.isawaitable(value) else value
+                args["_prepared"] = True
+            except Ambiguous as exc:
+                return done(ToolResult(NEEDS_CHOICE, "which one?", str(exc), data={"choices": exc.choices, "field": exc.field, "args": args}))
+            except NotFound as exc:
+                return done(ToolResult(ERROR, "not found", str(exc), data={"not_found": True}))
+            except ToolError as exc:
+                return done(ToolResult(ERROR, "can't do that", str(exc)))
+            except Exception as exc:
+                logger.warning("tool %s prepare crashed: %s", name, type(exc).__name__)
+                return done(ToolResult(ERROR, "failed unexpectedly", "I couldn't check that, so nothing was done."))
         if tool.needs_confirmation(ctx, args) and not confirmed:
             q = tool.prompt(args) if tool.prompt else f"Run {name}?"
             return done(ToolResult(NEEDS_CONFIRMATION, "waiting for your confirmation", q + " Say yes to confirm, or no to cancel.", data={"tool": name, "args": args}))
+        hub, run = ctx.automation, None
+        if hub is not None and tool.permission in TRACKED and not ctx.in_workflow and tool.name != "automation.workflow":
+            busy = hub.controller.current
+            if hub.controller.running and busy is not None:
+                return done(ToolResult(ERROR, "busy", f"I'm still busy with “{busy.title}”. Say stop to cancel it first."))
+            title = tool.label(args) if tool.label else tool.name
+            run = hub.controller.begin(title, [title])
+            hub.controller.step(run, 0, "running")
+            ctx = dataclasses.replace(ctx, abort=run.abort)
+
+        def finish_run(result: ToolResult) -> ToolResult:
+            if run is not None and run.status == "running":
+                hub.controller.step(run, 0, "done" if result.ok else "failed", "" if result.ok else result.text[:160], tool.name, tool.risk)
+                hub.controller.finish(run, "done" if result.ok else "failed")
+            return result
+
+        limit = tool.timeout or self._s.tool_timeout_seconds
         try:
             if tool.blocking:  # file-system walks etc.: off the event loop, so the server stays responsive
-                result = await asyncio.wait_for(asyncio.to_thread(tool.run, ctx, args), self._s.tool_timeout_seconds)
+                result = await asyncio.wait_for(asyncio.to_thread(tool.run, ctx, args), limit)
             else:
                 value = tool.run(ctx, args)
-                result = await asyncio.wait_for(value, self._s.tool_timeout_seconds) if inspect.isawaitable(value) else value
-            return done(result)
+                result = await asyncio.wait_for(value, limit) if inspect.isawaitable(value) else value
+            return done(finish_run(result))
         except TimeoutError:
-            return done(ToolResult(ERROR, "timed out", f"That took longer than {self._s.tool_timeout_seconds:g} seconds, so I stopped it."))
+            return done(finish_run(ToolResult(ERROR, "timed out", f"That took longer than {limit:g} seconds, so I stopped it.")))
         except ToolError as exc:
-            return done(ToolResult(ERROR, "failed", str(exc)))
+            return done(finish_run(ToolResult(ERROR, "stopped" if str(exc) == "Stopped." else "failed", str(exc))))
         except Exception as exc:  # a tool bug must never take the chat down, nor leak internals
             logger.warning("tool %s crashed: %s", name, type(exc).__name__)
-            return done(ToolResult(ERROR, "failed unexpectedly", "That tool failed unexpectedly, so nothing was done."))
+            return done(finish_run(ToolResult(ERROR, "failed unexpectedly", "That tool failed unexpectedly, so nothing was done.")))
 

@@ -152,7 +152,8 @@ def test_logs_record_the_tool_and_outcome_but_never_the_arguments(tmp_path, capl
 def test_the_real_registry_lists_every_tool_with_permissions(tmp_path):
     r = build_registry(settings(tmp_path))
     d = {t["name"]: t for t in r.describe(ToolContext(settings(tmp_path)))}
-    assert set(d) == {"datetime.now", "system.info", "files.search", "memory.search", "tasks.list", "web.search", "calendar.list", "calendar.create", "gmail.unread"}
+    assert set(d) >= {"datetime.now", "system.info", "files.search", "memory.search", "tasks.list", "web.search", "calendar.list", "calendar.create", "gmail.unread"}
+    assert {"app.launch", "app.close", "files.trash", "browser.click", "desktop.type", "automation.workflow"} <= set(d)  # Phase 9
     assert d["calendar.create"]["permission"] == "external_write" and d["calendar.create"]["confirms"]
     assert d["web.search"]["permission"] == "network"
     assert d["calendar.list"]["available"] is False and "isn't set up" in d["calendar.list"]["reason"]

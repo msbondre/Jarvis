@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { connectGoogle, deleteAllConversations, disconnectGoogle, fetchIntegrations, type Integrations } from "../api";
+import { connectGoogle, deleteAllConversations, disconnectGoogle, fetchAutomation, fetchIntegrations, type AutomationInfo, type Integrations } from "../api";
 import type { AssistantApi } from "../useAssistant";
 import type { useSaved } from "../useAssistantData";
 import type { ConversationsApi } from "../useConversations";
@@ -68,6 +68,7 @@ const ago = (t: number) => {
 /** Web search mode and the Google connection. Loaded when the Settings panel opens; never shows a token or secret. */
 function Connections({ prefs, setPref }: { prefs: Prefs; setPref: <K extends keyof Prefs>(key: K, value: Prefs[K]) => void }) {
   const [info, setInfo] = useState<Integrations | null>(null);
+  const [auto, setAuto] = useState<AutomationInfo | null>(null);
   const [link, setLink] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const poll = useRef<number | undefined>(undefined);
@@ -75,6 +76,7 @@ function Connections({ prefs, setPref }: { prefs: Prefs; setPref: <K extends key
 
   useEffect(() => {
     void load();
+    fetchAutomation().then(setAuto).catch(() => setAuto(null));
     return () => window.clearInterval(poll.current);
   }, []);
 
@@ -100,6 +102,7 @@ function Connections({ prefs, setPref }: { prefs: Prefs; setPref: <K extends key
   };
 
   const serverOff = info?.web.mode === "off";
+  const folders = (auto?.folders ?? []).map((f) => f.split(/[\\/]/).pop()).join(", ");
   const g = info?.google;
   return (
     <>
@@ -116,6 +119,25 @@ function Connections({ prefs, setPref }: { prefs: Prefs; setPref: <K extends key
       <p className="muted small">
         {serverOff ? "Turned off on the server (JARVIS_WEB_SEARCH=off). " : ""}Only the search phrase is sent, never your memories or chat. Answers from the web show their source links.
       </p>
+      <div className="field">
+        <span>Computer control</span>
+        {!auto ? (
+          <span className="muted small">Checking…</span>
+        ) : !auto.enabled ? (
+          <span className="muted small">Turned off on the server (JARVIS_AUTOMATION_ENABLED).</span>
+        ) : (
+          <>
+            <span className="small">
+              Apps, files{auto.browser.enabled ? ", browser" : ""}: <strong className="ok">on</strong> · Keyboard and mouse:{" "}
+              <strong className={auto.desktop_input.enabled ? "ok" : "muted"}>{auto.desktop_input.enabled ? "on" : "off"}</strong>
+            </span>
+            <span className="muted small">
+              Files only in: {folders || "no folders"}. Anything that changes or closes something asks you first. Stop (or Esc) ends it at once.
+              {!auto.desktop_input.enabled && " Keyboard and mouse control is off unless you set JARVIS_AUTOMATION_DESKTOP=true."}
+            </span>
+          </>
+        )}
+      </div>
       <div className="field">
         <span>Google (Calendar and unread Gmail)</span>
         {!g ? (

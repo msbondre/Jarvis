@@ -129,6 +129,17 @@ class Settings(BaseSettings):
     google_client_secret: str = ""  # read from env/.env only; never sent to the UI or logged
     public_base_url: str = "http://127.0.0.1:8000"  # where Google redirects back after you approve access
 
+    # --- Phase 9: computer control. Everything is local; sensitive and destructive actions always ask first. ---
+    automation_enabled: bool = True  # apps, files, opening things, volume/lock (master switch for all of Phase 9)
+    automation_browser: bool = True  # a browser JARVIS starts itself, with its own empty profile (never yours)
+    automation_desktop: bool = False  # JARVIS moving the mouse / pressing keys. OFF until you switch it on
+    automation_allow_local_urls: bool = False  # the automated browser may open localhost / private addresses
+    automation_step_timeout_seconds: float = Field(default=30.0, gt=0.0)
+    apps_extra: dict[str, str] = {}  # applications you add yourself: {"my tool": "C:\\path\\tool.exe"}
+    browser_path: str = ""  # override the Edge / Chrome that is found automatically
+    browser_headless: bool = False  # hide the automated browser window
+    browser_idle_minutes: float = Field(default=10.0, gt=0.0)  # the automated browser (~800 MB open) closes itself after this long unused
+
     # Built web UI served by the backend (shared by browser and desktop shell).
     frontend_dist: Path = PROJECT_ROOT / "frontend" / "dist"
     # Extra origins allowed for the Vite dev server.

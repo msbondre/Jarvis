@@ -24,6 +24,34 @@ export interface SuggestionHandlers {
 }
 
 const TOOL_LABEL: Record<string, string> = {
+  "app.launch": "App",
+  "app.close": "App",
+  "app.force_close": "App",
+  "apps.running": "Apps",
+  "window.active": "Window",
+  "system.open": "Open",
+  "system.volume": "Volume",
+  "system.lock": "Lock",
+  "files.create_folder": "Files",
+  "files.create_file": "Files",
+  "files.rename": "Files",
+  "files.move": "Files",
+  "files.copy": "Files",
+  "files.trash": "Files",
+  "files.read": "Files",
+  "files.search_content": "File search",
+  "files.organize": "Files",
+  "files.undo": "Files",
+  "browser.open": "Browser",
+  "browser.read": "Browser",
+  "browser.click": "Browser",
+  "browser.type": "Browser",
+  "browser.close": "Browser",
+  "desktop.type": "Keyboard",
+  "desktop.press": "Keyboard",
+  "desktop.click": "Mouse",
+  "automation.workflow": "Workflow",
+  "automation.stop": "Stop",
   "datetime.now": "Clock",
   "system.info": "System info",
   "files.search": "File search",
@@ -40,6 +68,7 @@ const STATUS_WORD: Record<ToolRun["status"], string> = {
   denied: "turned off",
   unavailable: "unavailable",
   needs_confirmation: "waiting for you",
+  needs_choice: "which one?",
   cancelled: "cancelled",
 };
 
@@ -49,7 +78,7 @@ function ToolChips({ tools }: { tools: ToolRun[] }) {
       {tools.map((t, i) => (
         <span key={i} className={`tool-chip ${t.status}`} title={`${t.tool}: ${t.summary} (${t.ms} ms)`}>
           <span className="tool-dot" aria-hidden="true" />
-          {TOOL_LABEL[t.tool] ?? t.tool} · {STATUS_WORD[t.status]}
+          {TOOL_LABEL[t.tool] ?? t.tool} · {t.status === "ok" && t.summary === "started" ? "started" : STATUS_WORD[t.status]}
           {t.status === "ok" && t.ms > 0 ? <span className="mono"> {t.ms < 1000 ? `${t.ms} ms` : `${(t.ms / 1000).toFixed(1)} s`}</span> : null}
         </span>
       ))}
@@ -118,6 +147,18 @@ function MessageItem({
                 </li>
               ))}
             </ol>
+          )}
+          {m.awaiting === "choice" && waiting && m.choices && m.choices.length > 0 && (
+            <div className="confirm-row" role="group" aria-label="Choose one">
+              {m.choices.map((c, i) => (
+                <button key={i} className="btn small" onClick={() => onAnswer(String(i + 1))} title={c}>
+                  {i + 1}. {c.length > 36 ? c.slice(0, 35) + "…" : c}
+                </button>
+              ))}
+              <button className="btn small" onClick={() => onAnswer("no")}>
+                <XIcon size={13} /> Never mind
+              </button>
+            </div>
           )}
           {m.awaiting === "confirmation" && waiting && (
             <div className="confirm-row" role="group" aria-label="Confirm">

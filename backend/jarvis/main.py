@@ -14,9 +14,10 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from jarvis import __version__
-from jarvis.api import assistant, chat, health, stt, tts, wake
+from jarvis.api import assistant, automation as automation_api, chat, health, stt, tts, wake
 from jarvis.api import tools as tools_api
 from jarvis.brain.agent import Agent
+from jarvis.automation.hub import AutomationHub
 from jarvis.brain.chat import Brain
 from jarvis.brain.commands import CommandHandler
 from jarvis.core.config import Settings, get_settings
@@ -76,7 +77,9 @@ def create_app(
         app.state.ollama = OllamaService(client, settings)
         st.google = GoogleAccount(settings, SecretStore(settings.data_dir / "secrets"), google_transport)
         st.registry = build_registry(settings)
-        st.agent = Agent(st.registry, settings, st.memory, st.tasks, st.scheduler, st.google, web_transport) if settings.tools_enabled else None
+        st.automation = AutomationHub(settings, db, st.bus)
+        st.automation.registry = st.registry
+        st.agent = Agent(st.registry, settings, st.memory, st.tasks, st.scheduler, st.google, web_transport, st.automation) if settings.tools_enabled else None
         app.state.brain = Brain(app.state.ollama, settings, st.memory, st.conversations, st.commands, st.agent)
         app.state.stt = SpeechToText(settings, stt_model_factory)
         if settings.stt_preload:
@@ -99,6 +102,7 @@ def create_app(
         else:
             logger.info("Ollama ready, model '%s' available", settings.ollama_model)
         yield
+        await st.automation.close()  # stops any running automation and closes the automated browser
         if scheduler_task is not None:
             scheduler_task.cancel()
             try:
@@ -129,6 +133,7 @@ def create_app(
     app.include_router(wake.router, prefix="/api")
     app.include_router(assistant.router, prefix="/api")
     app.include_router(tools_api.router, prefix="/api")
+    app.include_router(automation_api.router, prefix="/api")
 
     # Serve the built web UI (same files power the browser and the desktop shell).
     dist = settings.frontend_dist

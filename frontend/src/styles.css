@@ -549,3 +549,29 @@ input[type="text"], input[type="search"], input[type="datetime-local"], input:no
 .sources a:hover { text-decoration: underline; }
 .confirm-row { display: flex; gap: 8px; padding: 2px 4px; }
 .row-inline { display: inline-flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+
+/* ==========================================================================
+   Phase 9: automation status bar and the emergency Stop
+   ========================================================================== */
+.automation { margin: 0 24px 8px; padding: 10px 14px; border: 1px solid var(--st); border-radius: 14px; background: var(--panel); display: grid; gap: 8px; }
+.automation.failed { border-color: rgba(248, 113, 113, 0.6); }
+.automation.stopped { border-color: rgba(251, 191, 36, 0.6); }
+.automation.done { border-color: rgba(52, 211, 153, 0.5); }
+.automation-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.automation-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--st); flex-shrink: 0; }
+.automation.running .automation-dot { animation: breathe 1.2s ease-in-out infinite; }
+.automation.failed .automation-dot { background: var(--bad); }
+.automation.stopped .automation-dot { background: var(--warn); }
+.automation.done .automation-dot { background: var(--ok); }
+.automation-title { font-weight: 600; overflow-wrap: anywhere; }
+.automation-state { color: var(--muted); font-size: 0.8rem; margin-right: auto; }
+.btn.stop { font-weight: 700; letter-spacing: 0.04em; }
+.automation-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; font-size: 0.88rem; }
+.step { display: flex; align-items: baseline; gap: 8px; color: #b9c9e0; }
+.step.running { color: #fff; }
+.step.done { color: var(--ok); }
+.step.failed { color: var(--bad); }
+.step.skipped, .step.stopped { color: var(--muted); }
+.step-mark { width: 14px; text-align: center; display: inline-grid; place-items: center; font-family: var(--mono); }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+@media (max-width: 940px) { .automation { margin: 0 14px 6px; } }

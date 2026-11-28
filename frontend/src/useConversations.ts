@@ -10,7 +10,8 @@ export interface Message {
   source?: "command" | "model" | "tool" | "web"; // who produced it: JARVIS itself (command/tool), the internet (web) or the local model
   tools?: ToolRun[]; // tools used for this reply and their outcome
   sources?: Source[]; // links, when the answer came from the internet
-  awaiting?: "confirmation" | "clarification" | null; // JARVIS asked you a question and is waiting
+  awaiting?: "confirmation" | "clarification" | "choice" | null; // JARVIS asked you a question and is waiting
+  choices?: string[]; // for "choice": the options, shown as numbered buttons
   suggestions?: Suggestion[]; // facts offered for memory, not yet answered
   actions?: ChatAction[]; // things JARVIS really did (shown only when automatic)
   memories?: { id: number; text: string }[]; // memories that were given to the model for this reply

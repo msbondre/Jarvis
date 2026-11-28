@@ -195,9 +195,36 @@ export interface ChatAction {
 /** One tool JARVIS used for a reply, and how it went. `needs_confirmation` = JARVIS is waiting for your yes. */
 export interface ToolRun {
   tool: string;
-  status: "ok" | "error" | "denied" | "unavailable" | "needs_confirmation" | "cancelled";
+  status: "ok" | "error" | "denied" | "unavailable" | "needs_confirmation" | "needs_choice" | "cancelled";
   summary: string;
   ms: number;
+}
+
+/** One step of an automation run (opening an app, moving files, a browser click...). */
+export interface AutomationStep {
+  n: number;
+  label: string;
+  status: "pending" | "running" | "done" | "failed" | "skipped" | "stopped";
+  detail: string;
+}
+
+export interface AutomationRun {
+  id: string;
+  title: string;
+  status: "running" | "done" | "failed" | "stopped";
+  started: number;
+  ended: number | null;
+  steps: AutomationStep[];
+}
+
+export interface AutomationInfo {
+  enabled: boolean;
+  browser: { enabled: boolean; open: boolean };
+  desktop_input: { enabled: boolean; reason: string | null };
+  folders: string[];
+  running: boolean;
+  current: AutomationRun | null;
+  last: AutomationRun | null;
 }
 
 export interface Source {
@@ -290,6 +317,10 @@ export const fetchIntegrations = () => request<Integrations>("/api/integrations"
 export const connectGoogle = () => request<{ auth_url: string }>("/api/integrations/google/connect", json("POST"));
 export const disconnectGoogle = () => request<{ disconnected: boolean }>("/api/integrations/google", json("DELETE"));
 
+export const fetchAutomation = () => request<AutomationInfo>("/api/automation");
+/** The emergency stop: ends whatever automation is running right now. Harmless when nothing is. */
+export const stopAutomation = () => request<{ stopped: boolean; run: AutomationRun | null }>("/api/automation/stop", json("POST"));
+
 export const fetchAssistantStatus = () => request<AssistantStatus>("/api/assistant");
 export const testNotification = () => request<NotificationTest>("/api/assistant/test-notification", json("POST"));
 
@@ -310,7 +341,7 @@ export interface ChatOptions {
   memory?: boolean; // use saved memories as context for this reply
   save?: boolean; // save this turn to history
   web?: "off" | "ask" | "on"; // internet search for this request (the server setting can only be tightened)
-  onTools?: (tools: ToolRun[], awaiting: string | null) => void;
+  onTools?: (tools: ToolRun[], awaiting: string | null, choices: string[]) => void;
   onSources?: (sources: Source[], online: boolean) => void;
   onActions?: (actions: ChatAction[]) => void;
   onSuggestions?: (s: Suggestion[]) => void;
@@ -349,7 +380,7 @@ export async function streamChat(messages: ChatMessage[], o: ChatOptions): Promi
   try {
     for await (const ev of sseEvents(res.body)) {
       if (ev.type === "delta") o.onDelta(ev.content as string);
-      else if (ev.type === "tools") o.onTools?.(ev.tools as ToolRun[], (ev.awaiting as string | null) ?? null);
+      else if (ev.type === "tools") o.onTools?.(ev.tools as ToolRun[], (ev.awaiting as string | null) ?? null, (ev.choices as string[]) ?? []);
       else if (ev.type === "sources") o.onSources?.(ev.sources as Source[], !!ev.online);
       else if (ev.type === "actions") o.onActions?.(ev.actions as ChatAction[]);
       else if (ev.type === "suggestions") o.onSuggestions?.(ev.suggestions as Suggestion[]);

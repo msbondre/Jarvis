@@ -107,9 +107,9 @@ export function useAssistant(
         memory: p.useMemory,
         save: p.saveHistory,
         web: p.web || undefined,
-        onTools: (tools, awaiting) => {
+        onTools: (tools, awaiting, choices) => {
           if (epoch.current !== myEpoch) return;
-          convRef.current.patch(botMsg.id, { tools, awaiting: awaiting as Message["awaiting"] });
+          convRef.current.patch(botMsg.id, { tools, awaiting: awaiting as Message["awaiting"], choices });
         },
         onSources: (sources) => {
           if (epoch.current !== myEpoch) return;

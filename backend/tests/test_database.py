@@ -22,8 +22,8 @@ def tables(path: Path) -> set[str]:
 
 def test_fresh_database_gets_every_table(tmp_path):
     db = tmp_path / "j.db"
-    assert init_db(db) == LATEST == 3
-    assert {"conversations", "messages", "memories", "memories_fts", "tasks", "schema_migrations"} <= tables(db)
+    assert init_db(db) == LATEST == 4
+    assert {"conversations", "messages", "memories", "memories_fts", "tasks", "automation_log", "file_moves", "schema_migrations"} <= tables(db)
     assert not (tmp_path / "backups").exists()  # nothing worth backing up on a brand-new file
 
 
@@ -32,7 +32,7 @@ def test_running_migrations_twice_changes_nothing(tmp_path):
     init_db(db)
     assert init_db(db) == LATEST
     c = connect(db)
-    assert [r[0] for r in c.execute("SELECT version FROM schema_migrations ORDER BY version")] == [1, 2, 3]
+    assert [r[0] for r in c.execute("SELECT version FROM schema_migrations ORDER BY version")] == [1, 2, 3, 4]
     c.close()
 
 
@@ -96,7 +96,7 @@ def test_a_failing_migration_rolls_back_completely(tmp_path, monkeypatch):
         init_db(db)
     assert "half_done" not in tables(db)  # the CREATE TABLE before the failure was undone
     c = connect(db)
-    assert schema_version(c) == 3  # and the version was not advanced
+    assert schema_version(c) == 4  # and the version was not advanced
     c.close()
 
 

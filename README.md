@@ -3,13 +3,14 @@
 A local-first, privacy-focused personal AI assistant for Windows (desktop + web).
 All AI runs on your machine through [Ollama](https://ollama.com). No paid AI APIs, no cloud AI processing.
 
-**Status: Phase 8 of 10 – Advanced Intelligence & Integrations.** A futuristic reactor-orb interface, identical in the browser
+**Status: Phase 9 of 10 – Computer Control & Automation.** A futuristic reactor-orb interface, identical in the browser
 and in the native Windows window. Talk to JARVIS by clicking the mic **or hands-free: say “Hey Jarvis”** (opt-in, off
 by default). Your voice is transcribed locally (faster-whisper), the reply streams in live from the local Ollama model,
 and is **spoken back** in a natural voice (Piper). The orb shows what JARVIS is doing at every moment. **It now remembers things you ask it to (locally, in SQLite) and
 keeps your tasks and reminders**, including Windows notifications when a reminder comes due. **Phase 8 adds natural-language tools** (clock, system info, local file search, tasks, memory), **optional internet
 search with source links**, and an **optional Google Calendar / Gmail (read-only) connection**, all permission-checked.
-Automation comes in later phases.
+**Phase 9 lets JARVIS act on the computer** (open and close apps, work with files and folders, drive a browser, run
+multi-step workflows) under a permission system, with an emergency Stop.
 
 ---
 
@@ -203,6 +204,51 @@ Google account** (no credentials were available), so treat the first connection 
 **Deferred:** sending email, editing or deleting calendar events, opening/reading files, an LLM-based tool planner (the router is deliberately
 rule-based: a 1.5B model is unreliable at choosing tools), fetching full web pages (answers use search snippets only).
 
+### Computer control and automation (Phase 9)
+
+JARVIS can now do things on your Windows computer. **Everything it can do is a typed, validated action. There is no shell and no
+way to run a command line or code, and what the language model writes is never turned into an action** (only *your* words are
+read as commands). Each action has a risk class; the dangerous ones always wait for your yes, and nothing can switch that off.
+
+| Risk | Examples | What happens |
+|---|---|---|
+| **safe** | open an app from your Start Menu, list running apps, read a document, create a folder, copy a file, volume, navigate/read a web page | runs right away |
+| **sensitive** | close an app, rename or move files, organize a folder, lock the PC, submit a web form or click a buy/send button, type or click with the keyboard/mouse, any multi-step workflow | **asks first**, showing exactly what will happen |
+| **destructive** | delete (to the Recycle Bin), force-close an app | **asks first**, separately, with a warning; can never be part of a workflow |
+
+**Say it** (typed or spoken; voice goes through the same speech-to-text and the confirmation is a spoken “yes”):
+
+| You say | What happens |
+|---|---|
+| “Open Chrome” / “launch Notepad” / “open Calculator” | Starts the app from your Start Menu (asks “which one?” if several match; shell-type programs such as PowerShell ask first) |
+| “Close Chrome” / “force close Chrome” | Asks the app to close politely (it can offer to save) / ends it (destructive) |
+| “What apps are running?” / “which window am I in?” | Lists open windows / the active one |
+| “Open github.com” / “open my portfolio website” / “open Downloads” / “open the file plan.pdf” | Opens it with its normal program. “My portfolio website” is looked up in your memories (or JARVIS asks for the address) |
+| “Create a folder named JARVIS” (“on my desktop”) / “create a file notes.txt” | Creates it; never replaces anything |
+| “Find my project files” / “find the folder reports” / “find my files containing the words invoice” | Search by name, type, or text inside documents |
+| “Read notes.txt” / “read letter.docx” | Reads text, Markdown, CSV, JSON, Word, Excel and PowerPoint files (not PDF) |
+| “Rename old.txt to new.txt” / “move report.pdf to Documents” / “copy …” | Asks (rename/move) and never overwrites; “undo” puts moves back |
+| “Delete the file old.txt” | Sends it to the **Recycle Bin** after a destructive confirmation |
+| “Organize files in my Downloads folder” | Shows the plan (“I'll move 14 files: Images (6), Documents (5)…”), asks, then does it; files still downloading, subfolders and unknown types are left alone; **“undo that”** restores them |
+| “Go to example.com” / “click the Sign up button” / “type “cats” into the search box” / “what's on the page” / “close the browser” | Drives a browser JARVIS starts itself |
+| “Type hello world” / “press ctrl+s” / “click at 500 300” | Keyboard and mouse into the window you are in (**off by default**) |
+| “Open Notepad and then type hello” / “create a folder A and then create a folder B” | A workflow: one confirmation listing every step, a live status bar, stops at the first failure |
+| “Stop” | Emergency stop (see below) |
+
+**Safety rules (enforced in code, covered by tests):**
+- *Files:* only inside the folders you allow (`JARVIS_FILES_ROOTS`, default Documents, Desktop, Downloads). `..` traversal, network (UNC) paths, alternate data streams, Windows device names (`CON`, `NUL`…), the folders themselves, and
+  **symlink/junction escapes** are refused. Nothing is ever overwritten (a free name is chosen or the action is refused). Delete = Recycle Bin. JARVIS won't create programs or scripts (`.exe`, `.bat`, `.ps1`…) or open them.
+- *Apps:* only entries from your Start Menu, a few Windows built-ins, and apps you add in `JARVIS_APPS_EXTRA`; no arguments. JARVIS itself and core Windows processes can't be closed or killed.
+- *Browser:* its **own empty profile** (`data\browser-profile`), never your real browser, cookies or saved passwords. http/https only; **no localhost or private-network addresses** unless you set `JARVIS_AUTOMATION_ALLOW_LOCAL_URLS=true` (so a page can't be steered at JARVIS's own API or your router);
+  never types into **password or card fields**; on a **CAPTCHA / “verify you are human”** page it stops and hands over to you; clicking anything that submits a form, buys, sends or deletes asks first. It closes itself after 10 idle minutes (it uses ~800 MB while open).
+- *Keyboard and mouse:* **off unless `JARVIS_AUTOMATION_DESKTOP=true`.** Input goes only to the window that was active when you asked (checked before it starts and every few characters; if focus moves, it stops); never into JARVIS's own window; no Windows key; Alt+F4, Ctrl+Alt+Del, Ctrl+Shift+Esc refused; throwing the mouse into the top-left corner stops it.
+- *Audit:* every action is logged (`GET /api/automation/log`: tool, risk, outcome, short summary, never typed text or file contents).
+
+**Stopping automation immediately:** the red **Stop** button in the status bar, the **Esc** key, saying or typing **“stop”**, or `POST /api/automation/stop`. It sets a flag that every long operation checks between items, cancels the running workflow, and nothing after the current moment runs (measured: the bar showed “Stopped” in under 100 ms).
+The status bar shows every step as it happens (✓ done, ✕ failed with the reason, – skipped, ■ stopped).
+
+**Honest limits:** Windows only. Opening an app confirms a new window appeared, otherwise it says it can't see one yet. Volume works in steps (Windows doesn't expose the level without extra libraries); “mute” toggles. PDF reading, screenshots, shutdown/restart and changing system settings are not implemented. A program running as administrator can't be controlled by keyboard/mouse (Windows blocks it).
+
 ### Desktop app
 
 `scripts\run-desktop.ps1` opens a native window (pywebview + the Edge WebView2 runtime that ships with Windows 11),
@@ -229,6 +275,7 @@ Closing the window leaves a separately-started backend running.
 | `GET/POST /api/tasks`, `PATCH/DELETE /api/tasks/{id}`, `POST /api/tasks/{id}/snooze`, `DELETE /api/tasks?confirm=true` | Tasks and reminders (`kind`), `due` as local ISO time, complete via `status:"done"`, snooze, clear *completed* items |
 | `GET /api/conversations`, `GET/PATCH/DELETE /api/conversations/{id}`, `DELETE /api/conversations?confirm=true` | Saved conversations |
 | `GET /api/events` | Server-Sent Events for open windows: `reminder_due`, `test_notification` |
+| `GET /api/automation`, `POST /api/automation/stop`, `GET /api/automation/log` | Computer-control status and the current/last run, the **emergency Stop**, the audit log. Live progress arrives on `GET /api/events` as `automation` events |
 | `GET /api/tools` | Every tool with its permission level and whether it can run now (and why not) |
 | `GET /api/integrations`, `POST /api/integrations/google/connect`, `GET /api/integrations/google/callback`, `DELETE /api/integrations/google` | Web/Google/file-search status (never a token or secret), start the Google sign-in, OAuth redirect target, disconnect and revoke |
 | `POST /api/chat[/stream]` extras | Request field `web: off|ask|on`; stream events `tools` (what ran, outcome, ms, whether JARVIS awaits your yes) and `sources` (links; `online: true` for web answers) |
@@ -357,6 +404,19 @@ Logs (`data/logs/jarvis.log`) record model, message count, token counts and timi
 | `JARVIS_WEB_CONTACT` / `JARVIS_SEARXNG_URL` | empty | Your contact (enables Wikipedia) / your SearXNG address |
 | `JARVIS_GOOGLE_CLIENT_ID` / `_CLIENT_SECRET` | empty | Optional Google connection (secret is read from env/.env only) |
 | `JARVIS_PUBLIC_BASE_URL` | `http://127.0.0.1:8000` | Where Google redirects back to |
+
+### Computer control settings
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `JARVIS_AUTOMATION_ENABLED` | `true` | Master switch for all of Phase 9 |
+| `JARVIS_AUTOMATION_BROWSER` | `true` | The automated browser (own profile) |
+| `JARVIS_AUTOMATION_DESKTOP` | `false` | **Keyboard and mouse control. Off until you turn it on** |
+| `JARVIS_AUTOMATION_ALLOW_LOCAL_URLS` | `false` | Let the automated browser open localhost / private addresses |
+| `JARVIS_APPS_EXTRA` | `{}` | Apps you add: `{"my tool":"C:\\tools\\tool.exe"}` |
+| `JARVIS_BROWSER_PATH` / `JARVIS_BROWSER_HEADLESS` | auto / `false` | Which browser exe; hide its window |
+| `JARVIS_BROWSER_IDLE_MINUTES` | `10` | Auto-close the unused automated browser |
+| `JARVIS_FILES_ROOTS` | Documents, Desktop, Downloads | The only folders file actions may touch |
 
 ### Speech settings
 
@@ -524,7 +584,7 @@ Phase 1 installs only 4 Python packages (fastapi, uvicorn, pydantic-settings, ht
 | 6 Wake word / real-time ✅ | `services/wakeword.py`, `api/wake.py` (WebSocket); `frontend/src/wake/` (one shared microphone, endpointing, hooks) |
 | 7 Memory & assistant ✅ | `services/memory.py` · `tasks.py` · `conversations.py` · `scheduler.py` · `toast.py` · `events.py` · `timeparse.py`, `brain/facts.py` · `commands.py`, `api/assistant.py`; DB migrations 1–3; Memory / Tasks / Reminders screens |
 | 8 Intelligence ✅ | `tools/` (base, registry, builtin, web), `integrations/google.py`, `brain/router.py` + `brain/agent.py`, `api/tools.py`; chips, sources and confirmations in the UI |
-| 9 Control | `jarvis/automation/` + approval gate |
+| 9 Control ✅ | `automation/` (paths, apps, files, browser, desktop, controller, hub, tools), tool risk classes + confirmation, `api/automation.py`; status bar + Stop in the UI |
 | 10 Hardening | Packaging, performance tuning, end-to-end tests |
 
 Packages for future phases are intentionally **not** created yet (no empty scaffolding).
@@ -558,6 +618,7 @@ Jarvis/
 │  │  ├─ brain/agent.py    # runs the plan through the registry; confirmations; replies built from tool results
 │  │  ├─ tools/            # base.py (contract, permissions) · registry.py (enforcement) · builtin.py · web.py (providers)
 │  │  ├─ integrations/google.py  # OAuth+PKCE, DPAPI-encrypted token store, Calendar/Gmail tools
+│  │  ├─ automation/       # paths.py (PathGuard) · apps.py · files.py · browser.py (CDP) · desktop.py (SendInput) · controller.py (runs, Stop) · journal.py · hub.py · tools.py
 │  │  ├─ services/memory.py · tasks.py · conversations.py   # SQLite-backed stores
 │  │  ├─ services/scheduler.py · toast.py · events.py       # reminder loop, Windows notifications, in-process event bus
 │  │  ├─ services/timeparse.py                              # "in 30 minutes", "tomorrow at 9 am"...
@@ -571,7 +632,7 @@ Jarvis/
 │  │  ├─ services/speech_text.py  # Markdown -> speakable text (code blocks, URLs, lists)
 │  │  ├─ services/wakeword.py     # wake word: streaming feature pipeline + detector on 3 ONNX models
 │  │  └─ api/wake.py              # /api/wake/status and the /api/wake/ws WebSocket
-│  └─ tests/ test_health.py · test_chat.py (mocked Ollama) · test_stt.py (mocked Whisper) · test_tts.py (mocked voice + real Piper) · test_wakeword.py (fake + real models) · test_database.py · test_memory.py · test_facts.py · test_timeparse.py · test_tasks.py · test_scheduler.py · test_commands.py · test_assistant_api.py · test_tools.py · test_agent_api.py
+│  └─ tests/ test_health.py · test_chat.py (mocked Ollama) · test_stt.py (mocked Whisper) · test_tts.py (mocked voice + real Piper) · test_wakeword.py (fake + real models) · test_database.py · test_memory.py · test_facts.py · test_timeparse.py · test_tasks.py · test_scheduler.py · test_commands.py · test_assistant_api.py · test_tools.py · test_agent_api.py · test_automation.py · test_automation_api.py
 ├─ frontend/               # React + TypeScript + Vite
 │  ├─ package.json · vite.config.ts · tsconfig.json · index.html
 │  └─ src/
@@ -591,6 +652,13 @@ Jarvis/
 ```
 
 ## Troubleshooting
+
+- **“Keyboard and mouse control is off”**: it is off by default. Set `JARVIS_AUTOMATION_DESKTOP=true` and restart if you want “type …”, “press …” and “click at …”.
+- **JARVIS asked “which one?”**: several apps or files matched; say the number (or press its button).
+- **“I can't see its window yet”** after opening an app: it was started, but no new window appeared within 6 seconds (it may still be loading, or be a background app).
+- **The automated browser won't open a page**: localhost/private addresses are blocked unless `JARVIS_AUTOMATION_ALLOW_LOCAL_URLS=true`; sites needing a sign-in need you to sign in inside that window; CAPTCHA pages are left to you.
+- **Memory use jumps ~800 MB**: that is the automated browser; say “close the browser” (it also closes itself after 10 idle minutes).
+- **Something was moved wrongly**: say “undo that” (it puts back what the last organize/move changed). Deleted files are in the Recycle Bin.
 
 - **JARVIS asks before searching the web**: that is the default (`ask`). Say “search the web for …” to go straight ahead, or set Settings → Internet search → *Search by itself when needed*.
 - **“I couldn't reach any internet search provider”**: you may be offline, or DuckDuckGo changed its page (the parser reads its plain-HTML results). Try `JARVIS_WEB_PROVIDERS=["searxng"]` with your own SearXNG, and check `GET /api/tools`.

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { ApiError, type Suggestion } from "./api";
 import { Conversation, type SuggestionHandlers } from "./components/Conversation";
 import { Header, systemIssues } from "./components/Header";
+import { AutomationBar } from "./components/AutomationBar";
 import { BellIcon, BrainIcon, ChatIcon, ListIcon } from "./components/icons";
 import { MemoryPanel } from "./components/MemoryPanel";
 import { ReminderAlerts } from "./components/ReminderAlerts";
@@ -9,6 +10,7 @@ import { Stage } from "./components/Stage";
 import { TasksPanel } from "./components/TasksPanel";
 import { useAssistant, type AssistantState } from "./useAssistant";
 import { useAssistantInfo, useMemories, useSaved, useTasks } from "./useAssistantData";
+import { useAutomation } from "./useAutomation";
 import { useConversations, type Message } from "./useConversations";
 import { usePrefs } from "./usePrefs";
 import { useReminders } from "./useReminders";
@@ -61,6 +63,7 @@ export default function App() {
 
   const a = useAssistant(conv, speech, prefs, status.wake, changed);
   const reminders = useReminders(online, prefs, speech, changed);
+  const automation = useAutomation(online);
 
   // ---- answers to "I noticed X, remember it?" and "Remembered automatically. Undo"
   const convRef = useRef(conv);
@@ -177,6 +180,7 @@ export default function App() {
         )}
       </nav>
 
+      <AutomationBar run={automation.run} stopping={automation.stopping} onStop={automation.stop} onDismiss={automation.dismiss} />
       <ReminderAlerts alerts={reminders.alerts} onDismiss={reminders.dismiss} onSnooze={reminders.snooze} onComplete={reminders.complete} />
 
       <main className={`main ${view === "assistant" ? "" : "hidden-view"}`} id="view-assistant" role="tabpanel" aria-labelledby="tab-assistant">

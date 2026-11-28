@@ -87,11 +87,34 @@ CREATE INDEX idx_tasks_status_due ON tasks(status, due_at);
 CREATE INDEX idx_tasks_pending_notify ON tasks(remind_at) WHERE status = 'open' AND notified_at IS NULL AND notify = 1;
 """
 
+_V4_AUTOMATION = """
+CREATE TABLE automation_log (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    at       TEXT NOT NULL,
+    tool     TEXT NOT NULL,
+    risk     TEXT NOT NULL,
+    status   TEXT NOT NULL,
+    summary  TEXT NOT NULL,        -- what was done, never typed text or file contents
+    run_id   TEXT
+);
+CREATE INDEX idx_automation_log_at ON automation_log(at);
+CREATE TABLE file_moves (          -- every move JARVIS made, so "undo" can put it back
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    batch    TEXT NOT NULL,
+    src      TEXT NOT NULL,
+    dst      TEXT NOT NULL,
+    at       TEXT NOT NULL,
+    undone_at TEXT
+);
+CREATE INDEX idx_file_moves_batch ON file_moves(batch);
+"""
+
 # (version, sql). Append only - never edit a released migration.
 MIGRATIONS: list[tuple[int, str]] = [
     (1, _V1_CONVERSATIONS),
     (2, _V2_MEMORIES),
     (3, _V3_TASKS),
+    (4, _V4_AUTOMATION),
 ]
 
 

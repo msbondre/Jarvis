@@ -168,7 +168,7 @@ class Brain:
             self._save(conv, message_id or "", "user", user_text)
             self._save(conv, reply_id or "", "assistant", turn.reply + _sources_text(turn.sources))
             yield {"type": "delta", "content": turn.reply}
-            yield {"type": "tools", "tools": turn.tools, "awaiting": turn.awaiting}
+            yield {"type": "tools", "tools": turn.tools, "awaiting": turn.awaiting, "choices": turn.choices}
             if turn.sources:
                 yield {"type": "sources", "sources": turn.sources, "online": turn.source == "web"}
             yield {"type": "done", "model": "jarvis-tools", "stats": {}, "source": turn.source, "message_id": reply_id}
